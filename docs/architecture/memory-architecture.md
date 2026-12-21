@@ -2598,7 +2598,11 @@ fold, with no I/O: `live_reviews`, `derive_confirmation`, `projection`, `repeat_
   that asked for it.
 - **Erasure.** A namespace erasure deletes the namespace's records; a user's replaces the
   user as the actor with `<erased>` and clears their reason and note, so a decision's
-  confirmation still folds. A purged decision's records go with it
+  confirmation still folds, and replaces the user in `verified_by` of every memory of any
+  writer, on every version, with `human:<erased>` (`process:<erased>` for a service
+  account's check), keeping `verified_at` and `verified_sha256`: the attestation the
+  scrubbed records project (`verified_by.scrub`, under the Postgres authority after
+  `pg_verified_by.scrub`). A purged decision's records go with it
   (`decision_purge.purge_decisions`).
 
 The extractor reads the records of its own rows on a document once per run: it leaves a

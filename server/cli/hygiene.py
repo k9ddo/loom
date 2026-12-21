@@ -596,14 +596,16 @@ async def _spellings_or_none(
 
 async def _re_verify_completed(ch: Any, row: Mapping[str, Any], *, resume: bool) -> int:
     """A completed saga gets no second run: everything in its scope may have been written
-    after it finished. Five things are counted (and with `resume`, deleted): the row links
-    an older build's erasure did not know, whose memory has no live row and no row written
-    since the census, the read receipts that landed after the census, the rows of the
-    history of shared copies and the parse records, anchors, marks, drafts and turn maps
-    of documents written before the census, the lineage edges written before it, and for a
-    user the documents that name them as their publisher, protector or hidden-passage
-    reviewer since before it (`PERSON_COLUMNS`), which an older build's erasure did not
-    know either. 1 while any are left or a user saga's directory cannot be read, else 0."""
+    after it finished. These are counted (and with `resume`, deleted or rewritten): the
+    row links an older build's erasure did not know, whose memory has no live row and no
+    row written since the census, the read receipts that landed after the census, the
+    rows of the history of shared copies and the parse records, anchors, marks, links,
+    drafts and turn maps of documents written before the census, the lineage edges written
+    before it, and for a user the memories that name them as their verifier in an
+    attestation made before it and the documents that name them as their publisher,
+    protector or hidden-passage reviewer since before it (`PERSON_COLUMNS`), which an older
+    build's erasure did not know either. 1 while any are left or a user saga's directory
+    cannot be read, else 0."""
     from server.erasure.app.saga_steps import erased_scope
     from server.erasure.store import mutations as erasure_mutations
 
@@ -638,6 +640,7 @@ async def _re_verify_completed(ch: Any, row: Mapping[str, Any], *, resume: bool)
             drafts = await _document_drafts_left(
                 ch, row, scope_type, scope, spellings, cut, resume=resume
             )
+            verifiers = await _verifiers_left(ch, row, scope_type, spellings, cut, resume=resume)
             people = await _document_people_left(
                 ch, row, scope_type, scope, spellings, cut, resume=resume
             )
@@ -645,7 +648,7 @@ async def _re_verify_completed(ch: Any, row: Mapping[str, Any], *, resume: bool)
             turns = await _discussion_turns_left(
                 ch, row, scope_type, scope, spellings, cut, resume=resume
             )
-    return int(any((links, receipts, history, living, drafts, people, lineage, turns)))
+    return int(any((links, receipts, history, living, drafts, verifiers, people, lineage, turns)))
 
 
 async def _living_documents_left(
@@ -938,6 +941,52 @@ async def _document_drafts_left(
         )
     left = await count()
     print(f"    document drafts before the census: deleted {deleted}; left {left}")
+    return left
+
+
+async def _verifiers_left(
+    ch: Any,
+    row: Mapping[str, Any],
+    scope_type: str,
+    spellings: Sequence[str],
+    cut: datetime,
+    *,
+    resume: bool,
+) -> int:
+    """For a user saga, the memory versions of any writer that name the user as their
+    verifier in an attestation made before its census, which an erasure run by a build
+    with no `verified_by.scrub` leaves: counted, and with `resume` rewritten under the
+    saga's steps, in the Postgres authority's heads and rows first, as the steps do: a
+    head still naming the user would carry the name into the next version written from
+    it. How many are left; 0 for a namespace, whose memories are erased whole."""
+    from server.erasure.store import mutations as erasure_mutations
+    from server.erasure.store import steps_memory, steps_pg
+
+    if scope_type == "namespace":
+        return 0
+    org = str(row["org"])
+
+    async def count() -> int:
+        return sum((await steps_memory.count_verifier(org, spellings, before=cut, ch=ch)).values())
+
+    found = await count()
+    if not resume:
+        print(f"    memories naming the user as verifier before the census: {found}")
+        return found
+    rewritten = 0
+    if found:
+        with erasure_mutations.saga_scope(str(row["id"])):
+            with erasure_mutations.step_scope("pg_verified_by.scrub"):
+                await steps_pg.scrub_pg_verifier(org, spellings, before=cut)
+            with erasure_mutations.step_scope("verified_by.scrub"):
+                rewritten = await steps_memory.scrub_verifier_by_user(
+                    org, spellings, before=cut, ch=ch
+                )
+    left = await count() if found else 0
+    print(
+        f"    memories naming the user as verifier before the census: rewrote {rewritten}; "
+        f"left {left}"
+    )
     return left
 
 
@@ -1435,15 +1484,22 @@ def _add_namespace_hygiene_parsers(sub: Any) -> None:
         help="Re-verify the completed sagas whose census ran at or after this time, not "
         "the failed ones (UTC unless it names an offset): after a rollout, the erasures "
         "the previous build ran, and any erasure whose census a read receipt landed after. "
-        "Four things are counted: their orphan row links (entity_triple_rows, "
+        "Nine things are counted: their orphan row links (entity_triple_rows, "
         "entity_edge_rows, entity_type_rows and memory_event_refs rows whose memory has no "
-        "live row and no row written since the census), the read receipts that landed after "
+        "live row and no row written since the census); the read receipts that landed after "
         "the census (a namespace's stamped before the second the census finished in, a "
-        "user's stamped up to the second the erasure was recorded in), the "
-        "shared_versions rows of the scope stamped before that second, and the "
+        "user's stamped up to the second the erasure was recorded in); the "
+        "shared_versions rows of the scope stamped before that second; the "
         "document_parses, document_anchors, document_open_marks, document_marks, "
-        "document_mark_events and discussion_turns rows of the scope written before the "
-        "census, which a build without those tables left; --resume deletes them",
+        "document_mark_events, document_links and document_link_targets rows of the scope "
+        "written before the census, and for a namespace the decision marks elsewhere that "
+        "name one of its erased decisions; the document_drafts versions, the "
+        "decision_sources lineage edges and the discussion_turns rows of the scope written "
+        "before the census; and for a user, the memories of any writer that name them as "
+        "their verifier in an attestation made before the census, and the document "
+        "versions of any writer that name them as publisher, protector or hidden-passage "
+        "reviewer before it. A build without those steps left them; --resume deletes them, "
+        "and rewrites to <erased> a user named as verifier or in a document",
     )
     p_erv.add_argument(
         "--purge",

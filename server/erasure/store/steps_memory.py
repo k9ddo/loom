@@ -63,6 +63,8 @@ from server.erasure.store.predicates import (
     SUMMARY_CHUNKS_IN,
     UID,
     USER_SUMMARY_IDS,
+    VERIFIED_BY_USER,
+    VERIFIED_BY_USER_BEFORE,
     session_pred,
 )
 from server.erasure.store.scope_reads import (
@@ -80,6 +82,7 @@ from server.memory.domain.code_link_keys import IDENTITY, LINK_KEY, REF_KEY, res
 from server.memory.domain.entity_identity import PERSON_KINDS
 from server.memory.domain.link_suggestions import JOBS_TABLE, REJECTIONS_TABLE
 from server.memory.domain.link_suggestions import TABLE as SUGGESTIONS_TABLE
+from server.memory.domain.trust import HUMAN_PREFIX, PROCESS_PREFIX
 from server.settings import settings
 
 log = logging.getLogger(__name__)
@@ -1550,6 +1553,81 @@ async def delete_memory_chunks_by_namespace(
     return await delete_scoped(
         "loom.memory_chunks", org=org, scope_where=NS_EQ, params={"ns": namespace}, ch=ch
     )
+
+
+# The memory tables whose rows carry an attestation: the rows and their history.
+VERIFIER_TABLES = ("loom.memory", "loom.memory_versions")
+# `<erased>` in place of the user as the verifier, of the kind of principal the attestation
+# named: the attestation stays, with its time and the hash it covers, as a decision's review
+# records stay after `decision_reviews.scrub` and project `<erased>` there.
+VERIFIER_SCRUB = (
+    f"UPDATE verified_by = if(startsWith(verified_by, '{PROCESS_PREFIX}'), "
+    f"'{PROCESS_PREFIX}{ERASED}', '{HUMAN_PREFIX}{ERASED}')"
+)
+
+
+def _names_verifier(
+    org: str, spellings: Sequence[str], before: datetime | None
+) -> tuple[str, dict[str, Any]]:
+    """The memory versions of org `org` that name the user (`spellings`, lower-cased) as
+    their verifier, with `before` only in an attestation made before that time, and the
+    parameters that condition binds. The spellings are sorted, as the label scrub's: a
+    rerun's mutation tag then matches its own pending mutation."""
+    params: dict[str, Any] = {"org": org, "spellings": sorted(set(spellings))}
+    if before is None:
+        return f"org = {{org:String}} AND {VERIFIED_BY_USER}", params
+    params["cut"] = before
+    return f"org = {{org:String}} AND {VERIFIED_BY_USER_BEFORE}", params
+
+
+async def scrub_verifier_by_user(
+    org: str,
+    spellings: Sequence[str],
+    *,
+    before: datetime | None = None,
+    ch: _CHClient | None = None,
+) -> int:
+    """`<erased>` in place of the user wherever a memory of any writer, in any namespace
+    of the org, names them as its verifier (`spellings`, lower-cased), on every version
+    of the rows and of their history; with `before`, only an attestation made before that
+    time. The versions rewritten."""
+    where, params = _names_verifier(org, spellings, before)
+    total = 0
+    for table in VERIFIER_TABLES:
+        total += await count_then_mutate(
+            table,
+            count_where=where,
+            mutation=VERIFIER_SCRUB,
+            mutation_where=where,
+            params=params,
+            final=False,  # every version, so no read of the history names the user
+            ch=ch,
+        )
+    return total
+
+
+async def count_verifier(
+    org: str,
+    spellings: Sequence[str],
+    *,
+    before: datetime | None = None,
+    ch: _CHClient | None = None,
+) -> dict[str, int]:
+    """The memory versions, current and past, of any writer that name the user as their
+    verifier (`spellings`, lower-cased), per table of `VERIFIER_TABLES`, as
+    `scrub_verifier_by_user` finds them: a user census's residue, or with `before` (a
+    completed user erasure's census) what an erasure run by a build with no
+    `verified_by.scrub` left."""
+    ch = ch or _default_client()
+    where, params = _names_verifier(org, spellings, before)
+    out: dict[str, int] = {}
+    with sequential_reads():
+        for table in VERIFIER_TABLES:
+            row = await ch.query_one(
+                f"SELECT count() AS n FROM {table} WHERE {where}", params=params
+            )
+            out[table] = int((row or {}).get("n") or 0)
+    return out
 
 
 async def delete_memory_versions_by_namespace(

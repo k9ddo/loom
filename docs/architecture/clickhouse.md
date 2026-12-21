@@ -2734,6 +2734,11 @@ versions.
   erasure. The other tables are narrow and keep `ALTER TABLE … DELETE`: its rewrite is
   cheap, and the bytes leave when it finishes. The saga polls each mutation by an embedded
   tag, and a residue census checks the result.
+- **A user erasure's verifier rewrite** (`verified_by.scrub`) is an `ALTER TABLE … UPDATE`
+  of `verified_by` alone on `loom.memory` and `loom.memory_versions`, over the rows of
+  any writer in the org that name the user as their verifier. It keeps each row's
+  version, so a `FINAL` read serves the same row with `<erased>` as its verifier, and the
+  census counts the rows that still name the user.
 - **A refused knowledge write's own chunks**: under the Postgres authority, a write
   refused because an erasure removed the document it was built from deletes the chunk
   rows it inserted (lightweight `DELETE FROM loom.chunks` by source and version,

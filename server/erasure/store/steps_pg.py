@@ -147,9 +147,11 @@ from server.memory.domain.pg_followers import (
     delete_deliveries_sql,
     delete_followers_sql,
     evidence_cte,
+    fence_deliveries_sql,
     lock_late_sql,
     lock_markers_sql,
 )
+from server.memory.domain.trust import HUMAN_PREFIX, PROCESS_PREFIX
 from server.settings import settings
 from server.tasks.domain import outbox
 from server.tasks.domain.questions import QUESTION_KIND
@@ -1750,10 +1752,10 @@ async def forget_pg_knowledge_mirrors_by_namespace(org: str, namespace: str | Se
     return int(status.split()[-1])
 
 
-def _pg_names_user(key: str, param: str) -> str:
-    """A document row (`row`) whose `key` (`kind:subject`) names the user under one of
-    their spellings (`param`, lower-cased)."""
-    return f"lower(regexp_replace(row->>'{key}', '{PRINCIPAL_KINDS}', '')) = ANY({param}::text[])"
+def _pg_names_user(key: str, param: str, row: str = "row") -> str:
+    """A stored row (`row`, a document's or a memory's) whose `key` (`kind:subject`) names
+    the user under one of their spellings (`param`, lower-cased)."""
+    return f"lower(regexp_replace({row}->>'{key}', '{PRINCIPAL_KINDS}', '')) = ANY({param}::text[])"
 
 
 # The tables whose document rows those keys are on.
@@ -1763,12 +1765,6 @@ _PG_DOCUMENT_TABLES = frozenset({"loom.knowledge_heads", "loom.knowledge_deliver
 def pg_document_person(param: str) -> str:
     """A document row naming the user in one of `PERSON_COLUMNS` (`DOCUMENT_PERSON`)."""
     return "(" + " OR ".join(_pg_names_user(k, param) for k in PERSON_COLUMNS) + ")"
-
-
-def pg_document_encoded_person() -> str:
-    """A document row holding in one of `PERSON_COLUMNS` a name Postgres cannot store, kept
-    in base64 (`pg.keep_text`), which `pg_document_person` matches under no spelling."""
-    return "(" + " OR ".join(f"row->'{k}' ? '{pg.ENCODED}'" for k in PERSON_COLUMNS) + ")"
 
 
 class ScrubbedHeads(NamedTuple):
@@ -1838,6 +1834,231 @@ async def scrub_pg_document_people(
             leases += [float(r["left_s"]) for r in owed if r["left_s"] is not None]
     await pg.wait_out(leases)
     return ScrubbedHeads(rewritten, [(str(r["namespace"]), str(r["source_uri"])) for r in heads])
+
+
+# The Postgres tables whose memory rows carry an attestation, with the column that stores
+# the row and the path to the row in it: the heads and the journal's payloads.
+_PG_VERIFIER_ROWS: dict[str, tuple[str, tuple[str, ...]]] = {
+    "loom.memory_current": ("row", ()),
+    "loom.memory_journal": ("payload", ("row",)),
+}
+# Their rows of any writer that name a user as the verifier, counted in a user scope beside
+# the user's own rows (`pg_memory.delete`) and rewritten by `pg_verified_by.scrub`.
+PG_VERIFIER_CENSUS = {f"verified_by:pg:{t}": "pg_verified_by.scrub" for t in _PG_VERIFIER_ROWS}
+# A head (`c`) of those locked (`l`), by its key.
+_LOCKED_HEAD = (
+    "(c.org, c.namespace, c.agent, c.user_id, c.session_id, c.memory_key) "
+    "= (l.org, l.namespace, l.agent, l.user_id, l.session_id, l.memory_key)"
+)
+
+
+def _verifier_row(table: str) -> str:
+    """The memory row a row of `table` stores."""
+    column, path = _PG_VERIFIER_ROWS[table]
+    return "(" + column + "".join(f"->'{p}'" for p in path) + ")"
+
+
+def pg_verifier(param: str, row: str = "row") -> str:
+    """A memory row (`row`) whose attestation names the user as its verifier under one of
+    their spellings (`param`, lower-cased), as `predicates.VERIFIED_BY_USER`."""
+    return _pg_names_user("verified_by", param, row)
+
+
+def pg_people(param: str) -> dict[str, str]:
+    """The pre-copy tables whose rows (`row`) name people beside their writer, each with the
+    predicate naming the user there under one of their spellings (`param`): a document
+    head's person (`pg_document_person`), a memory head's verifier (`pg_verifier`)."""
+    return {"knowledge_heads": pg_document_person(param), "memory_current": pg_verifier(param)}
+
+
+def pg_encoded_people() -> dict[str, str]:
+    """The `pg_people` tables whose rows can keep a name Postgres cannot store, in base64
+    (`pg.keep_text`), which no spelling matches, each with the predicate finding such a
+    row: a document head holding one in one of `PERSON_COLUMNS`."""
+    held = " OR ".join(f"row->'{k}' ? '{pg.ENCODED}'" for k in PERSON_COLUMNS)
+    return {"knowledge_heads": f"({held})"}
+
+
+def _names_verifier(table: str, *, made: str = "") -> str:
+    """A row of `table` of org `$1` whose memory row names the user (`$2`) as its verifier;
+    with `made` (`<` or `>`), in an attestation made before or after `$3`."""
+    row = _verifier_row(table)
+    where = f"org = $1 AND {pg_verifier('$2', row)}"
+    if made:  # the row keeps its times as ClickHouse's ISO text
+        where += f" AND ({row}->>'verified_at')::timestamp {made} $3"
+    return where
+
+
+def _of_commits(alias: str = "") -> str:
+    """A row (aliased `alias`, with its dot) of org `$1` of a commit bound as a (namespace,
+    seq) pair in `$2` and `$3`."""
+    return (
+        f"{alias}org = $1 AND ({alias}namespace, {alias}seq) IN "
+        "(SELECT * FROM unnest($2::text[], $3::bigint[]))"
+    )
+
+
+def _erased_verifier(table: str) -> str:
+    """The rewrite of a row of `table` with `<erased>` as its verifier, of the kind of
+    principal the attestation named (`steps_memory.VERIFIER_SCRUB`)."""
+    column, path = _PG_VERIFIER_ROWS[table]
+    row = _verifier_row(table)
+    erased = (
+        f"CASE WHEN starts_with({row}->>'verified_by', '{PROCESS_PREFIX}') "
+        f"THEN '{PROCESS_PREFIX}{ERASED}' ELSE '{HUMAN_PREFIX}{ERASED}' END"
+    )
+    keys = ",".join((*path, "verified_by"))
+    return f"{column} = jsonb_set({column}, '{{{keys}}}', to_jsonb({erased}))"
+
+
+class _Commits(NamedTuple):
+    """Commits by (namespace, seq), as `_of_commits` binds them after the org."""
+
+    namespaces: list[str]
+    seqs: list[int]
+
+
+def _commits(rows: Sequence[Mapping[str, Any]]) -> _Commits:
+    """The commits of `rows` (each with its `namespace` and `seq`), each once, in order."""
+    pairs = sorted({(str(r["namespace"]), int(r["seq"])) for r in rows})
+    return _Commits([ns for ns, _ in pairs], [seq for _, seq in pairs])
+
+
+# Each namespace's generation in org `$1`: a commit advances its namespace's generation in its
+# own transaction (`pg_memory._WRITE`), so a journal row a read did not see is numbered past
+# the generation a read before it found.
+_ORG_GENERATIONS = "SELECT scope, generation FROM loom.scope_generations WHERE org = $1"
+
+
+def _journal_since(made: str, n: int) -> str:
+    """The journal rows of org `$1` naming the user (`made` as `_names_verifier`) numbered
+    past each namespace's generation an earlier read found (`$n` namespaces, `$n+1`
+    generations; 0 for a namespace it did not find), read by seq in the namespaces whose
+    generation has moved since, so no journal partition is read whole."""
+    journal = "loom.memory_journal"
+    return (
+        "SELECT j.namespace, j.seq FROM (SELECT g.scope, coalesce(s.generation, 0) AS since "
+        f"FROM loom.scope_generations g LEFT JOIN unnest(${n}::text[], ${n + 1}::bigint[]) "
+        "AS s(scope, generation) ON s.scope = g.scope "
+        "WHERE g.org = $1 AND g.generation > coalesce(s.generation, 0)) m "
+        f"CROSS JOIN LATERAL (SELECT namespace, seq FROM {journal} "
+        f"WHERE {_names_verifier(journal, made=made)} AND namespace = m.scope "
+        "AND seq > m.since) j"
+    )
+
+
+async def scrub_pg_verifier(
+    org: str, spellings: Sequence[str], *, before: datetime | None = None
+) -> int:
+    """`<erased>` in place of the user wherever a memory head or journal row of any writer
+    names them as its verifier (`spellings`, lower-cased), with `before` only in an
+    attestation made before that time (as `steps_memory.scrub_verifier_by_user`), the
+    step marked in the same transaction, then the wait for the publishers that may still
+    send such a row as it was, so the ClickHouse rewrite after this finds every copy. The
+    rows rewritten; nothing without the Postgres authority."""
+    names = sorted({s for s in spellings if not pg.unstorable(s)})
+    if not pg.enabled() or pg.unstorable(org) or not names:
+        return 0
+    args: list[Any] = [org, names] + ([] if before is None else [to_naive_utc(before)])
+    # The rows of any writer across the org: its own connection, with no statement timeout.
+    async with pg.dedicated(session_class="long") as conn, conn.transaction():
+        earlier = await _earlier_rewrite(conn, org)
+        rewritten, leases = await _rewrite_verifier(conn, args, "" if before is None else "<")
+        await _mark_step(conn, org)
+    await pg.wait_out([*earlier, *leases])
+    return rewritten
+
+
+async def _earlier_rewrite(conn: Any, org: str) -> list[float]:
+    """An earlier run of the running step that committed its rewrite (its mark in the saga's
+    ledger row, read before this run marks it) and stopped before its wait, as the leases
+    of the org's deliveries: a publisher that read a row before that commit holds one of
+    them, kept in `fenced_until` by that commit's fence, and this run finds that row
+    rewritten, so it has no commit to read the lease by. An empty list on a first run, or
+    outside a saga."""
+    from server.erasure.store import mutations, pg_ledger
+
+    saga, step = mutations.current_saga()
+    if not (saga and step) or not await pg_ledger.step_marked(conn, org, saga, step):
+        return []
+    left = await conn.fetchval(
+        f"SELECT max({pg.LEASE_LEFT_S}) FROM loom.memory_deliveries d WHERE d.org = $1", org
+    )
+    return [] if left is None else [float(left)]
+
+
+async def _rewrite_verifier(conn: Any, args: list[Any], made: str) -> tuple[int, list[float]]:
+    """`scrub_pg_verifier`'s rewrite in its transaction, of the rows naming the user (`args`,
+    `made` as `_names_verifier`). The journal is scanned first, under no lock: a journal
+    row the scan missed is numbered past its namespace's generation read before it
+    (`_ORG_GENERATIONS`). Then the locks, in a commit's order as a redaction takes them:
+    the heads by key, rewritten as they are locked; under them, the journal rows numbered
+    past those generations, read by seq, among them any that a commit carrying a head's
+    attestation forward wrote before the lock; then the deliveries of the commits whose
+    journal rows name the user, by seq, fenced (`fence_deliveries_sql`) with their leases
+    read, and those commits' markers and late-stamped journal rows. A drop's carry-forward
+    copies a journal row under its seq, so the rewrite of the commits' rows after the locks
+    reaches each copy. A user who verified nothing leaves no lock taken. The rows rewritten
+    and the leases read."""
+    org = args[0]
+    heads, journal = _PG_VERIFIER_ROWS
+    seen = await conn.fetch(_ORG_GENERATIONS, org)
+    found = await conn.fetch(
+        f"SELECT namespace, seq FROM {journal} WHERE {_names_verifier(journal, made=made)}", *args
+    )
+    status = await conn.execute(
+        "WITH locked AS (SELECT org, namespace, agent, user_id, session_id, memory_key "
+        f"FROM {heads} WHERE {_names_verifier(heads, made=made)} {_KEY_ORDER} FOR UPDATE) "
+        f"UPDATE {heads} c SET {_erased_verifier(heads)} FROM locked l WHERE {_LOCKED_HEAD}",
+        *args,
+    )
+    rewritten = int(status.split()[-1])
+    since = await conn.fetch(
+        _journal_since(made, len(args) + 1),
+        *args,
+        [r["scope"] for r in seen],
+        [r["generation"] for r in seen],
+    )
+    commits = _commits([*found, *since])
+    if not commits.seqs:
+        return rewritten, []
+    # Fenced as a redaction fences them: a lane that claimed one before this rewrite holds
+    # the row as it was, and under its old token can no longer renew its lease past the
+    # one read here, so the wait after the commit outlasts its send.
+    by_commit = (org, commits.namespaces, commits.seqs)
+    owed = await conn.fetch(
+        fence_deliveries_sql(_of_commits("d."), lease_left=pg.LEASE_LEFT_S), *by_commit
+    )
+    await conn.execute(lock_markers_sql(_of_commits("r.")), *by_commit)
+    await conn.execute(lock_late_sql(_of_commits("r.")), *by_commit)
+    # Matched by commit alone: a journal row's copies hold its row, so each names the user
+    # as the row read did.
+    status = await conn.execute(
+        f"UPDATE {journal} SET {_erased_verifier(journal)} WHERE {_of_commits()}", *by_commit
+    )
+    rewritten += int(status.split()[-1])
+    return rewritten, [float(r["left_s"]) for r in owed if r["left_s"] is not None]
+
+
+async def _count_verifiers(
+    conn: Any, org: str, names: list[str], *, after: datetime | None = None
+) -> dict[str, int]:
+    """The rows of `PG_VERIFIER_CENSUS` naming the user (`names`, lower-cased and storable)
+    as their verifier, per census key; with `after`, only in an attestation made after it."""
+    out = dict.fromkeys(PG_VERIFIER_CENSUS, 0)
+    if not names:
+        return out
+    bound = [] if after is None else [to_naive_utc(after)]
+    made = "" if after is None else ">"
+    for table in _PG_VERIFIER_ROWS:
+        n = await conn.fetchval(
+            f"SELECT count(*) FROM {table} WHERE {_names_verifier(table, made=made)}",
+            org,
+            names,
+            *bound,
+        )
+        out[f"verified_by:pg:{table}"] = int(n or 0)
+    return out
 
 
 # The knowledge reports (`pg_reports.delete`) and the corrections (`pg_corrections.delete`).
@@ -3455,13 +3676,15 @@ PG_SESSION = frozenset(
 
 
 def pg_census(scope_type: str) -> dict[str, str]:
-    """PG_CENSUS's substrates a scope counts: a user scope leaves out PG_NAMESPACE_ONLY,
-    and a session scope counts PG_SESSION alone."""
+    """PG_CENSUS's substrates a scope counts: a user scope leaves out PG_NAMESPACE_ONLY and
+    adds the memory rows of any writer that name the user as their verifier
+    (`PG_VERIFIER_CENSUS`), and a session scope counts PG_SESSION alone."""
     if scope_type == "namespace":
         return PG_CENSUS
     if scope_type == "session":
         return {t: step for t, step in PG_CENSUS.items() if t in PG_SESSION}
-    return {t: step for t, step in PG_CENSUS.items() if t not in PG_NAMESPACE_ONLY}
+    kept = {t: step for t, step in PG_CENSUS.items() if t not in PG_NAMESPACE_ONLY}
+    return kept | PG_VERIFIER_CENSUS
 
 
 # The governance outbox, in Postgres and in ClickHouse (`census.NO_MEMORY_CONTENT`).
@@ -3966,10 +4189,12 @@ _BY_ACTOR = {"loom.knowledge_schema_checks": "actor"}
 # through `person_keys`: '<org>/<name>' for each, lower-cased
 # (`server.erasure.domain.person_keys`).
 _BY_PERSON = frozenset({_REPORTS, _CORRECTIONS})
-# The steps that own them, which need the user's spellings to count a user's rows, and the
-# alias step, which finds the rows by them.
+# The steps that own them, which need the user's spellings to count a user's rows, the
+# alias step, which finds the rows by them, and the verifier step, which finds by them the
+# memory rows of any writer that name the user (`PG_VERIFIER_CENSUS`).
 SPELLING_STEPS = frozenset(PG_CENSUS["pg:" + table] for table in (*_BY_ACTOR, *_BY_PERSON)) | {
-    "pg_person_aliases.delete"
+    "pg_person_aliases.delete",
+    "pg_verified_by.scrub",
 }
 
 
@@ -4192,15 +4417,16 @@ async def _session_states(org: str, scope_value: str) -> int:
 async def _residue_no_user_id_finds(conn: Any, org: str, names: list[str]) -> dict[str, int]:
     """A user scope's rows that no user id finds, as the user's steps take them: the org's
     curator drafts whose report is gone, whatever the user id (a candidate has no user
-    column), and the rows written by the user (`_BY_ACTOR`) or that name the user
-    (`_BY_PERSON`) under any spelling (`_names_held`)."""
+    column), the rows written by the user (`_BY_ACTOR`) or that name the user
+    (`_BY_PERSON`) under any spelling (`_names_held`), and the memory rows of any writer
+    that name the user as their verifier (`PG_VERIFIER_CENSUS`)."""
     out = {
         "pg:loom.learning_candidates": sum([len(page) async for page in _orphan_drafts(conn, org)])
     }
     for table, (held, bound) in _names_held(org, names).items():
         sql = f"SELECT count(*) FROM {table} WHERE org = $1 AND {held}"
         out["pg:" + table] = await _count_named(conn, sql, org, bound)
-    return out
+    return out | await _count_verifiers(conn, org, names)
 
 
 async def pg_residue(
@@ -4494,6 +4720,20 @@ def _access_writes(
     return [(sql, values[bind]) for step, (sql, bind) in _ACCESS_WRITES.items() if step in steps]
 
 
+def _unless_dropped(counts: str, pred: str | None) -> str:
+    """`counts` (`pg_written_after`'s), or NULL when the journal can no longer date a write
+    after `$3`: a floor of the namespaces (`pred`), or for a user (None) of any namespace
+    of the org, raised past it. A drop raises the floor of each namespace it took rows of
+    to their newest commit time (`pg_journal._raise_floor`), an authority migration's copy
+    writes it at its namespace's newest version (`authority_mover.copy_scope`), and
+    migration 137 at the newest revision an older build wrote; the floor keeps no user."""
+    floor = "org = $1 AND through_committed_at > $3" + ("" if pred is None else f" AND {pred}")
+    return (
+        f"CASE WHEN EXISTS (SELECT 1 FROM loom.memory_journal_floor WHERE {floor}) "
+        f"THEN NULL ELSE {counts} END"
+    )
+
+
 async def pg_written_after(
     org: str,
     scope_type: str,
@@ -4510,11 +4750,13 @@ async def pg_written_after(
     since count too, and a user's access steps change the grant, invitation, group, registry,
     tree and alias rows naming the user (`_ACCESS_WRITES`). A user's `spellings` find the rows of a
     table the user step reaches by who wrote them (`_BY_ACTOR`) or by any name a row holds
-    (`_BY_PERSON`). None when the memory steps run and the journal, the only dated record of
-    a memory write, dropped a row committed after `after`, or the newest version of a
-    migrated namespace or the newest revision an older build wrote, which only ClickHouse's
-    history holds, was written after it: in one of the namespaces, or in any namespace of
-    the org for a user."""
+    (`_BY_PERSON`), and the memory rows of any writer that the verifier step rewrites, those
+    naming the user as their verifier in an attestation made after `after`
+    (`PG_VERIFIER_CENSUS`). None when the memory steps run and the journal, the only dated
+    record of a memory write, dropped a row committed after `after`, or the newest version
+    of a migrated namespace or the newest revision an older build wrote, which only
+    ClickHouse's history holds, was written after it: in one of the namespaces, or in any
+    namespace of the org for a user."""
     arg: Any
     if scope_type == "namespace":
         pred, arg = "namespace = ANY($2::text[])", _storable(scope_value)
@@ -4557,21 +4799,16 @@ async def pg_written_after(
         counted, access = [], []  # no row holds what Postgres cannot store
     drafts = scope_type != "namespace" and "pg_learnings.delete" in steps
     by_name = _written_by_name(org, named_tables, spellings)
-    if pg.unstorable(org) or not (counted or by_name or drafts or access):
+    verifiers = (
+        [s for s in spellings if not pg.unstorable(s)]
+        if scope_type != "namespace" and "pg_verified_by.scrub" in steps
+        else []
+    )
+    if pg.unstorable(org) or not (counted or by_name or drafts or access or verifiers):
         return 0
     counts = " + ".join(counted)
     if counted and census.get("pg:loom.memory_journal") in steps:
-        # A drop raises the floor of each namespace it took rows of to their newest commit
-        # time (`pg_journal._raise_floor`), an authority migration's copy writes it at its
-        # namespace's newest version (`authority_mover.copy_scope`), and migration 137 at
-        # the newest revision an older build wrote; the floor keeps no user.
-        floor = "org = $1 AND through_committed_at > $3"
-        if scope_type == "namespace":
-            floor += f" AND {pred}"
-        counts = (
-            f"CASE WHEN EXISTS (SELECT 1 FROM loom.memory_journal_floor WHERE {floor}) "
-            f"THEN NULL ELSE {counts} END"
-        )
+        counts = _unless_dropped(counts, pred if scope_type == "namespace" else None)
     # Its own connection, with no statement timeout: it reads every row of the scope, as the
     # steps it stands in for would. The rows counted by who wrote them or by the names they
     # hold bind no user_id, so they are statements of their own.
@@ -4588,6 +4825,8 @@ async def pg_written_after(
             total += sum([len(page) async for page in _orphan_drafts(conn, org, after)])
         for sql, named in access:
             total += int(await conn.fetchval(sql, org, named, after) or 0)
+        if verifiers:
+            total += sum((await _count_verifiers(conn, org, verifiers, after=after)).values())
     return total
 
 

@@ -636,6 +636,28 @@ flowchart TD
   runs no later step in that attempt, is retried by `erasure_recovery` and ends abandoned
   after 5 attempts ([abandoned sagas](#abandoned-sagas)); the server log names how many
   documents still name the user and their namespaces.
+- **A person's attestations on memories other people wrote.** A user erasure writes
+  `human:<erased>` where a memory of any writer, in any namespace of the org, names the
+  user as its verifier (`verified_by`), on the row and on every version of its history,
+  under every spelling the directory ties to the user; a check by a service-account token
+  of one of those spellings becomes `process:<erased>`. The attestation keeps its time
+  and the hash it covers, so the memory still reads as checked by a person, as a
+  decision's review records keep standing with `<erased>` as their actor and project the
+  same attestation. Under the Postgres authority `pg_verified_by.scrub` rewrites the
+  heads and the journal's rows, then waits for the publishers that may still send a row
+  as it was (a run resumed after an earlier one rewrote the rows and stopped before that
+  wait waits for the org's publishers); `verified_by.scrub` then rewrites the ClickHouse
+  rows. The census counts the rows that still name the user (`verified_by:<table>`), and
+  a `loom authority migrate` pre-copy forgets the namespaces holding one, to be copied
+  again. A write that carries an attestation forward from a head read before the rewrite
+  can name the user again: the census counts it, and a resumed saga runs the steps again.
+  Every user erasure completed by a build without these steps left the name:
+  `loom erasure-re-verify --completed-since <ISO timestamp>` counts the attestations made
+  before each one's census and, with `--resume`, rewrites them. Run it from the oldest
+  completed user saga the ledger holds, at most 90 days back; a user erasure older than
+  that is reached only by issuing its `erasure.request` again, which starts a new saga:
+  it erases everything the user holds then, what they wrote after the first erasure
+  included.
 - **Uploaded originals** of knowledge documents: the namespace's rows of
   `loom.document_blobs` are deleted first, and `blob_erased_at` is stamped. A user erasure
   deletes the originals that user uploaded and no other writer's live document shares,

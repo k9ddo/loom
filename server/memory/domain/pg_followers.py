@@ -2,7 +2,9 @@
 (`server/erasure/store/steps_pg.py`) and the purge of mined decisions
 (`server/memory/store/pg_memory.py::delete_pg_memory_keys`). A follower table added here
 reaches both, and both keep their evidence alike. A redaction (`pg_memory.redact`) takes
-their markers' and late rows' locks too. Pure: statement text only."""
+their markers' and late rows' locks too, and it and a user erasure's verifier rewrite
+(`steps_pg.scrub_pg_verifier`), which rewrite rows in place, fence the deliveries of those
+rows alike. Pure: statement text only."""
 
 from __future__ import annotations
 
@@ -40,6 +42,29 @@ def delete_deliveries_sql(where_r: str, bound: str, *, lease_left: str, audit_ro
         f"    now() + make_interval(secs => greatest(left_s, 0) + {bound}) "
         f"  FROM held WHERE targets & {audit_row} <> 0 ON CONFLICT DO NOTHING) "
         "SELECT coalesce((SELECT array_agg(left_s) FROM held), '{}') AS left_s"
+    )
+
+
+def fence_deliveries_sql(where_d: str, *, lease_left: str) -> str:
+    """The statement locking the deliveries `where_d` (aliased `d.`) selects, by seq, and
+    fencing each, for a writer that rewrites their rows in place: a new token, so a holder
+    that claimed one before the rewrite neither renews it nor records an outcome under its
+    claim's token, and the next claim reads the row as rewritten; its publish no longer
+    held; its lease ended now, the lease it ends kept in `fenced_until`, unless it is
+    parked. Answers each delivery's lease as it was locked (`lease_left`, seconds), which
+    the writer waits out with the insert bound after its commit."""
+    return (
+        "WITH locked AS ("
+        f"  SELECT d.org, d.namespace, d.seq, {lease_left} AS left_s "
+        f"  FROM loom.memory_deliveries d WHERE {where_d} "
+        "  ORDER BY d.org, d.namespace, d.seq FOR UPDATE OF d), "
+        "fenced AS ("
+        "  UPDATE loom.memory_deliveries d SET lease_token = d.lease_token + 1, held = false, "
+        "    fenced_until = GREATEST(d.fenced_until, NULLIF(d.lease_until, 'infinity')), "
+        "    lease_until = CASE WHEN d.lease_until = 'infinity' THEN d.lease_until "
+        "    ELSE LEAST(d.lease_until, now()) END FROM locked "
+        "  WHERE (d.org, d.namespace, d.seq) = (locked.org, locked.namespace, locked.seq)) "
+        "SELECT left_s FROM locked"
     )
 
 

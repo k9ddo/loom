@@ -450,6 +450,20 @@ async def _step_scrub_decision_reviews_by_user(org: str, user_id: str) -> int:
     )
 
 
+async def _step_scrub_pg_verifier_by_user(org: str, user_id: str) -> int:
+    """Under the Postgres authority, the user as the verifier of a memory head or journal
+    row of any writer, under every spelling the directory ties to them, then the wait for
+    the publishers that may still send one as it was."""
+    return await pg_steps.scrub_pg_verifier(org, await folded_spellings(org, user_id))
+
+
+async def _step_scrub_verifier_by_user(org: str, user_id: str) -> int:
+    """The user as the verifier of a memory of any writer, on every version of its rows and
+    its history, under every spelling the directory ties to them. The attestations stay,
+    by `<erased>`, as the review records do."""
+    return await memory_steps.scrub_verifier_by_user(org, await folded_spellings(org, user_id))
+
+
 async def _step_blank_requester_by_user(org: str, user_id: str) -> int:
     """The user as a source removal's requester and as the admin who wrote, confirmed or
     removed a source's rules and changes, under every spelling the directory ties to them.
@@ -1293,8 +1307,10 @@ async def forget_copy_by_ns(org: str, namespace: _NS) -> int:
 
 async def forget_copy_by_user(org: str, user_id: str) -> int:
     """The user's namespaces out of a `loom authority migrate` pre-copy, if one exists:
-    those holding a row of the user or a document head of any writer that names the user,
-    whose name `documents.tombstone` blanks in ClickHouse; counts those rows."""
+    those holding a row of the user, a document head of any writer that names the user,
+    whose name `documents.tombstone` blanks in ClickHouse, or a memory row of any writer
+    that names the user as its verifier, which `verified_by.scrub` rewrites there; counts
+    those rows."""
     from server.core import authority_copy
 
     if (copy := await authority_copy.marker()) is None:
@@ -1304,8 +1320,8 @@ async def forget_copy_by_user(org: str, user_id: str) -> int:
         org,
         user_id,
         spellings=await folded_spellings(org, user_id),
-        named=pg_steps.pg_document_person("$3"),
-        encoded=pg_steps.pg_document_encoded_person(),
+        named=pg_steps.pg_people("$3"),
+        encoded=pg_steps.pg_encoded_people(),
     )
 
 
@@ -1419,6 +1435,7 @@ PG_ONLY_STEPS = frozenset(
         "pg_corrections.delete",
         "pg_person_aliases.delete",
         "content_keys.rewrite",
+        "pg_verified_by.scrub",
     }
 )
 
@@ -1587,6 +1604,13 @@ USER_STEPS: tuple[UserStep, ...] = (
     # A review written after the step can name the user again: the census counts that
     # row, and a resumed saga runs the step again.
     ("decision_reviews.scrub", _step_scrub_decision_reviews_by_user),
+    # The attestations the reviews project, and those a person or a check made on any
+    # memory: the Postgres heads and rows first, whose publishers the step waits out, so
+    # the ClickHouse rewrite after it finds every copy. An attestation made after the
+    # steps can name the user again: the census counts that row, and a resumed saga runs
+    # the steps again.
+    ("pg_verified_by.scrub", _step_scrub_pg_verifier_by_user),
+    ("verified_by.scrub", _step_scrub_verifier_by_user),
     # A rule or change written after the step can name the user again: the step counts
     # again itself, and a resumed saga runs it again.
     ("source_rules.blank_requester", _step_blank_requester_by_user),

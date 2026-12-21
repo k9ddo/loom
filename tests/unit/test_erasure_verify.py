@@ -276,12 +276,20 @@ def test_census_user_scope_skips_namespace_only_tables() -> None:
     # the links, aliases, facet values, derivation records and audit samples the user
     # wrote or that name the user's person entity
     assert {"loom.item_links", "loom.document_facet_items", "loom.link_audit_labels"} <= set(out)
-    assert len(out) == 107
+    # the memories of any writer, and their history, that name the user as their verifier
+    assert set(erasure_census.VERIFIER_RESIDUE) <= set(out)
+    assert len(out) == 109
     assert "loom.shared" in out  # the copies promoted from the user or a summary of them
     assert "loom.blob_uploads" in out  # who uploaded what: the user's go
     # the user's supporter rows, and any bot-rule candidate left with no supporter
     assert {"loom.learnings_queue", "loom.learnings_supporters"} <= set(out)
-    assert all(params["uid"] == "alice" for _, params in ch.query_one_calls)
+    # Each count is the user's, but the verifier's, which finds any writer's memories by the
+    # user's spellings.
+    for sql, params in ch.query_one_calls:
+        if "verified_by" in sql:
+            assert params == {"org": "o", "spellings": ["alice"]}
+        else:
+            assert params["uid"] == "alice"
 
 
 def test_census_propagates_a_read_error() -> None:

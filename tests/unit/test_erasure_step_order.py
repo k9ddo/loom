@@ -670,6 +670,7 @@ USER_TRACE: list[tuple[str, tuple[tuple[str, str], ...]]] = [
     ("grants.revoke", ((D, "loom.namespace_grants"),)),
     ("stewardship.scrub", ((U, "loom.stewardship_events"),)),
     ("decision_reviews.scrub", ((U, "loom.decision_reviews"),)),
+    ("verified_by.scrub", ((U, "loom.memory"), (U, "loom.memory_versions"))),
     (
         "source_rules.blank_requester",
         ((U, "loom.knowledge_source_rules"), (U, "loom.knowledge_source_changes")),

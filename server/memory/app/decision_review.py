@@ -389,10 +389,11 @@ async def persist_adopted(
 ) -> ReviewRecord | None:
     """Store the upgrade record `adopted` built for an attestation no record explains,
     unless an erasure forbids it, and answer the record as stored: by `<erased>` when a
-    user erasure of its actor is in the ledger (it never scrubbed `verified_by`); nothing
-    while a namespace erasure runs or the ledger cannot be read (`refuse`: 503, `skip`:
-    None). The ledger is read again after the insert, so an erasure that began meanwhile
-    deletes or scrubs what was stored."""
+    user erasure of its actor is in the ledger (one completed by a build without
+    `verified_by.scrub` left the name in `verified_by` until the re-verify repair rewrites
+    it); nothing while a namespace erasure runs or the ledger cannot be read (`refuse`:
+    503, `skip`: None). The ledger is read again after the insert, so an erasure that
+    began meanwhile deletes or scrubs what was stored."""
     started = int(time.time())
     hit = await _erasure_reaching(
         org, namespace, record.actor, users_since=0, namespaces_since=started

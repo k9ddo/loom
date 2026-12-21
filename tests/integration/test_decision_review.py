@@ -5,13 +5,16 @@ newest confirmation's time); a repeat writes no record; a revoke clears what sta
 steward's review is recorded the same way; `include_reviews` serves the records in order
 with a correction's texts; decision.review confirms and withdraws, read back with the
 review actions it offers; a service account's confirm is a process check it cannot
-withdraw; a person corrects a meeting decision, marks it wrong and reopens it, and the
-extractor's re-mine neither writes the meeting's wording back nor brings the marked quote
-back; a mark withdrawn at once reopens the decision; and the record store's keyset pages
-and pair reads name each decision once. A meeting decision no person confirmed reads as a
-lead (`use_guidance`) by id and on the queue until a person confirms it, and
-knowledge.inspect counts it unconfirmed; a reviewer's confirmed correction passes
-`reviewed_only`, and a writer's correction of a decision they recorded under the
+withdraw; a user erasure leaves each attestation the user made, on a decision or another
+writer's memory, by `<erased>` at its time, and a service account's check as a process
+check, in the Postgres authority's head and journal rows too; a person
+corrects a meeting decision, marks it wrong and reopens it, and the extractor's re-mine
+neither writes the meeting's wording back nor brings the marked quote back; a mark
+withdrawn at once reopens the decision; and the record store's keyset pages and pair reads
+name each decision once. A meeting decision no
+person confirmed reads as a lead (`use_guidance`) by id and on the queue until a person
+confirms it, and knowledge.inspect counts it unconfirmed; a reviewer's confirmed correction
+passes `reviewed_only`, and a writer's correction of a decision they recorded under the
 extractor's identity does not. A decision marked wrong is purged by a privacy removal of
 its meeting, stays marked through a restorable delete, a restore and a re-mine, is
 retired once its mark is withdrawn, and a kept one marked wrong is purged by a later
@@ -331,6 +334,125 @@ def test_a_service_accounts_confirm_is_a_process_check_it_cannot_withdraw(
     assert refused.status_code == 403, refused.text
     detail = refused.json()["detail"]
     assert detail["reason"] == "person_required" and "@" not in detail["message"]
+
+
+def _erase_user(team: _Team, user_id: str) -> None:
+    """The user's erasure across the org, requested by an org admin, run to completion."""
+    from server.auth.jwt import mint_token
+
+    admin = mint_token(
+        subject="ops@loom.test",
+        org=team.org,
+        namespaces=["*"],
+        roles=["org_admin", "admin", "writer"],
+        ttl_seconds=600,
+        is_service_account=False,
+    )
+    with httpx.Client(base_url=team.url, timeout=600.0) as c:
+        r = c.post(
+            "/v1/erasure.request",
+            json={
+                "org": team.org,
+                "scope_type": "user_id",
+                "scope_value": user_id,
+                "requester": "ops",
+            },
+            headers={"Authorization": f"Bearer {admin}"},
+        )
+    assert r.status_code == 200, r.text[:400]
+    assert r.json()["status"] == "completed", r.text[:2000]
+
+
+def test_a_user_erasure_leaves_each_attestation_the_user_made_by_erased(
+    control_plane_url: str,
+) -> None:
+    """Fails when a user erasure leaves the erased person as the verifier of a decision
+    they confirmed or of another writer's memory they verified, on the row or in its
+    history, or when it drops the attestation or moves its time."""
+    team = _Team(control_plane_url, "decision-review-erased")
+    decision = team.record("pin the runner image by digest")
+    team.verify(BO, decision)
+    # A repeat moves the attestation's time past the record.
+    team.verify(BO, decision)
+    team.call("memory.set", WRITER, agent=AGENT, memory_key="runner", value="Runners use ubuntu.")
+    fact = team.call("memory.get", WRITER, agent=AGENT, memory_key="runner")
+    assert team.verify(BO, fact)["verified_by"] == f"human:{BO}"
+    before = {r["memory_id"]: team.by_id(r["memory_id"]) for r in (decision, fact)}
+    assert {got["verified_by"] for got in before.values()} == {f"human:{BO}"}
+
+    _erase_user(team, BO)
+    for memory_id, was in before.items():
+        got = team.by_id(memory_id, include_reviews=True)
+        assert (got["verified_by"], got["verification"]) == ("human:<erased>", "human"), got
+        assert _at(got["verified_at"]) == _at(was["verified_at"])
+        assert BO not in str(got), got
+        history = team.call("memory.history", ANA, agent=AGENT, memory_key=got["memory_key"])
+        assert history["rows"] and BO not in str(history["rows"]), history
+    # The record stays, by `<erased>`, and the attestation it projects is not a second one.
+    confirmed = team.by_id(decision["memory_id"], include_reviews=True)["confirmation"]
+    assert confirmed["state"] == "confirmed"
+    assert [b["actor"] for b in confirmed["by"]] == ["<erased>"]
+
+
+@pytest.mark.asyncio
+async def test_a_user_erasure_rewrites_a_process_check_wherever_it_is_stored(
+    control_plane_url: str,
+) -> None:
+    """Fails when a user erasure leaves a service account as the verifier of a memory it
+    checked, on the row or in its history, records the check as a person's, or moves its
+    time. Under the Postgres authority, also when the account is left in the head or in a
+    journal row, or when a rewrite bounded to a time before the check takes it."""
+    from uuid import UUID
+
+    from server.auth.jwt import mint_token
+    from server.core import pg
+    from server.erasure.store import steps_pg
+
+    team = _Team(control_plane_url, "decision-review-erased-bot")
+    bot = "ci-bot"
+    team.tokens[bot] = mint_token(
+        bot, team.org, [team.ns], ["writer"], ttl_seconds=600, is_service_account=True
+    )
+    team.call("memory.set", WRITER, agent=AGENT, memory_key="runner", value="Runners use ubuntu.")
+    fact = team.call("memory.get", WRITER, agent=AGENT, memory_key="runner")
+    assert team.verify(bot, fact)["verified_by"] == f"process:{bot}"
+    was = team.by_id(fact["memory_id"])
+    assert (was["verified_by"], was["verification"]) == (f"process:{bot}", "process"), was
+    memory_id = UUID(fact["memory_id"])
+
+    # The stored rows' attestations: the head's and each journal row's.
+    stored = (
+        "SELECT row->>'verified_by' AS by, row->>'verified_at' AS at FROM loom.memory_current "
+        "WHERE org = $1 AND memory_id = $2 UNION ALL "
+        "SELECT payload->'row'->>'verified_by', payload->'row'->>'verified_at' "
+        "FROM loom.memory_journal WHERE org = $1 AND memory_id = $2"
+    )
+    if pg.enabled():
+        async with pg.connection() as conn:
+            at = await conn.fetchval(
+                "SELECT row->>'verified_at' FROM loom.memory_current "
+                "WHERE org = $1 AND memory_id = $2",
+                team.org,
+                memory_id,
+            )
+            held = [(r["by"], r["at"]) for r in await conn.fetch(stored, team.org, memory_id)]
+        assert held.count((f"process:{bot}", at)) >= 2, held
+        # Bounded to a time before the check, the rewrite takes none of them.
+        cut = _at(at) - timedelta(days=1)
+        assert await steps_pg.scrub_pg_verifier(team.org, [bot], before=cut) == 0
+
+    _erase_user(team, bot)
+    got = team.by_id(fact["memory_id"])
+    assert (got["verified_by"], got["verification"]) == ("process:<erased>", "process"), got
+    assert _at(got["verified_at"]) == _at(was["verified_at"])
+    history = team.call("memory.history", ANA, agent=AGENT, memory_key="runner")
+    assert history["rows"] and bot not in str(history["rows"]), history
+    if pg.enabled():
+        async with pg.connection() as conn:
+            rows = [(r["by"], r["at"]) for r in await conn.fetch(stored, team.org, memory_id)]
+        attested = [r for r in rows if r[0]]
+        assert attested.count(("process:<erased>", at)) == held.count((f"process:{bot}", at))
+        assert all(by == "process:<erased>" for by, _ in attested), rows
 
 
 @pytest.mark.asyncio

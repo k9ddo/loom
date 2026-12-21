@@ -338,9 +338,10 @@ authority also delete the namespaces they touch from the copy's memory heads and
 floors, document heads and catalog rows, and mark those namespaces to be copied again. So
 does the release of documents a legal hold kept from an erasure, for their namespace
 whatever the erasure's scope, after it deletes them (`server/erasure/app/hold_waits.py`). A
-user's erasure touches the namespaces of the user's rows and of any writer's document heads
-that name the user in a people column, and its census counts both in the copy, leaving out
-the documents a legal hold keeps, as it does in ClickHouse, and the names kept in base64
+user's erasure touches the namespaces of the user's rows, of any writer's document heads
+that name the user in a people column and of any writer's memory heads that name the user
+as their verifier, and its census counts them all in the copy, leaving out the documents a
+legal hold keeps, as it does in ClickHouse, and the names kept in base64
 (below). Refusals stay, as an erasure under the Postgres authority keeps them. An org's
 deletion (the `org_delete` worker), once ClickHouse holds none of the org's rows, deletes
 all of them from the copy, its refusals first, then marks all its mover rows, in

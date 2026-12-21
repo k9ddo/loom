@@ -27,6 +27,10 @@ from server.settings import settings
 
 DEPLOYMENT = "d-1"
 COPY = authority_copy.Marker(DEPLOYMENT, "c-1")
+# A user's removal's predicates: per table whose rows name people beside their writer, and
+# per table whose rows can keep a name in base64.
+NAMED = {"knowledge_heads": "NAMES($3)", "memory_current": "VERIFIED($3)"}
+ENCODED = {"knowledge_heads": "ENCODED"}
 
 
 class _Conn:
@@ -223,9 +227,8 @@ async def test_a_users_removal_takes_every_namespace_the_copy_holds_them_in(
     _dedicated(monkeypatch, conn)
     # The user's own rows and the heads naming them, not the namespaces' others, which go
     # only to be copied again.
-    named, encoded = "NAMES($3)", "ENCODED"
     removed = await authority_copy.forget_user(
-        COPY, "o", "u", spellings=["u", "v\x00"], named=named, encoded=encoded
+        COPY, "o", "u", spellings=["u", "v\x00"], named=NAMED, encoded=ENCODED
     )
     assert removed == 6
     statements = conn.in_one_transaction()
@@ -234,11 +237,11 @@ async def test_a_users_removal_takes_every_namespace_the_copy_holds_them_in(
     # Found under the org's lock: a copy in flight that read the user's rows commits first.
     assert sql.index("SELECT pg_advisory_xact_lock($1, hashtext($2))") < union
     # A spelling Postgres cannot store is never bound, but a copied head keeps it in base64,
-    # which no spelling matches: every head holding a name in base64 goes too.
+    # which no spelling matches: every head holding a name in base64 goes too. Each table
+    # naming people is tested by its own predicate.
+    people = {"knowledge_heads": "(NAMES($3) OR ENCODED)", "memory_current": "VERIFIED($3)"}
     for t in authority_copy.SCOPE_TABLES:
-        mine = "user_id = $2"
-        if t == "knowledge_heads":
-            mine = f"(user_id = $2 OR ({named} OR {encoded}))"
+        mine = f"(user_id = $2 OR {people[t]})" if t in people else "user_id = $2"
         assert f"FROM loom.{t} WHERE org = $1 AND {mine} GROUP BY" in sql[union], t
     assert statements[union][1] == ("o", "u", ["u"])
     # The floor holds no user's row: it goes with the namespaces, uncounted.
@@ -256,12 +259,11 @@ async def test_a_user_id_postgres_cannot_store_still_reaches_the_heads_naming_th
     """Fails when a user id Postgres cannot store skips the copy: no row holds the id, but
     a pass copies another writer's document head that names the user under a storable
     alias, whose name the erasure blanks in ClickHouse."""
-    named = "NAMES($3)"
     spellings = ["u\x00", "u@example.com"]
     conn = _Conn(namespaces=["n1"])
     _dedicated(monkeypatch, conn)
     removed = await authority_copy.forget_user(
-        COPY, "o", "u\x00", spellings=spellings, named=named, encoded="ENCODED"
+        COPY, "o", "u\x00", spellings=spellings, named=NAMED, encoded=ENCODED
     )
     assert removed == 3
     statements = conn.in_one_transaction()
@@ -269,14 +271,14 @@ async def test_a_user_id_postgres_cannot_store_still_reaches_the_heads_naming_th
     # those holding a name in base64.
     union = next((s, a) for s, a in statements if " UNION ALL " in s)
     assert union[1] == ("o", None, ["u@example.com"])
-    assert f"(user_id = $2 OR ({named} OR ENCODED))" in union[0]
+    assert "(user_id = $2 OR (NAMES($3) OR ENCODED))" in union[0]
     assert statements[-1][1] == ("o", ["n1"], authority_copy.FORGOTTEN)
 
     # With no spelling Postgres can store, a copied head can still hold the name in base64.
     conn = _Conn(namespaces=["n1"])
     _dedicated(monkeypatch, conn)
     removed = await authority_copy.forget_user(
-        COPY, "o", "u\x00", spellings=["u\x00"], named=named, encoded="ENCODED"
+        COPY, "o", "u\x00", spellings=["u\x00"], named=NAMED, encoded=ENCODED
     )
     assert removed == 3
     union = next((s, a) for s, a in conn.in_one_transaction() if " UNION ALL " in s)
@@ -284,7 +286,7 @@ async def test_a_user_id_postgres_cannot_store_still_reaches_the_heads_naming_th
 
     conn = _Conn()
     _dedicated(monkeypatch, conn)
-    await authority_copy.residue(COPY, "o", "user_id", "u\x00", spellings=spellings, named=named)
+    await authority_copy.residue(COPY, "o", "user_id", "u\x00", spellings=spellings, named=NAMED)
     counted = [(s, a) for s, a in conn.in_one_transaction() if s.startswith("SELECT count(*)")]
     assert not [s for s, _ in counted if "memory_journal_floor" in s]
     counts = [a for _, a in counted]
@@ -302,7 +304,7 @@ async def test_a_user_whose_spellings_postgres_can_store_takes_no_head_in_base64
     conn = _Conn(namespaces=["n1"])
     _dedicated(monkeypatch, conn)
     await authority_copy.forget_user(
-        COPY, "o", "u", spellings=["u", "u@example.com"], named="NAMES($3)", encoded="ENCODED"
+        COPY, "o", "u", spellings=["u", "u@example.com"], named=NAMED, encoded=ENCODED
     )
     union = next(s for s, _ in conn.in_one_transaction() if " UNION ALL " in s)
     assert "ENCODED" not in union and "(user_id = $2 OR NAMES($3))" in union
@@ -963,11 +965,12 @@ async def test_the_saga_steps_reach_the_copy_while_it_exists(
     monkeypatch.setattr(saga_steps, "folded_spellings", spellings)
     assert await saga_steps.forget_copy_by_ns("o", "n") == 3
     assert await saga_steps.forget_copy_by_user("o", "u") == 4
-    # A user's removal finds the heads of any writer naming them under any spelling.
+    # A user's removal finds the document heads and memory rows of any writer naming them
+    # under any spelling.
     named = {
         "spellings": ["u", "u-alias"],
-        "named": steps_pg.pg_document_person("$3"),
-        "encoded": steps_pg.pg_document_encoded_person(),
+        "named": steps_pg.pg_people("$3"),
+        "encoded": steps_pg.pg_encoded_people(),
     }
     assert calls == [(COPY, "o", ["n"]), (COPY, "o", "u", named)]
 
@@ -1133,10 +1136,11 @@ async def test_a_session_census_never_reads_the_pre_copy(monkeypatch: pytest.Mon
 async def test_the_residue_counts_the_copy_only_while_it_exists(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Fails when a census reads the copy with no marker set, counts it without the heads
-    naming the user or with the documents a legal hold keeps, reads the held documents
-    through another client than the one it was given, or binds a spelling or a held address
-    Postgres cannot store (the statement would fail, and the erasure never complete)."""
+    """Fails when a census reads the copy with no marker set, counts it without the document
+    heads and memory rows naming the user or with the documents a legal hold keeps, reads
+    the held documents through another client than the one it was given, or binds a
+    spelling or a held address Postgres cannot store (the statement would fail, and the
+    erasure never complete)."""
     held_reads: list[Any] = []
 
     async def held_addresses(org: str, scope_type: str, scope: Any, **kw: Any) -> Any:
@@ -1153,7 +1157,7 @@ async def test_the_residue_counts_the_copy_only_while_it_exists(
 
     monkeypatch.setattr(authority_copy, "marker", marker)
     held = ["n"], ["kept.md"]
-    named = steps_pg.pg_document_person("$3")
+    named = steps_pg.pg_people("$3")
     not_held = " AND (namespace, source_uri) NOT IN (SELECT * FROM unnest({}::text[], {}::text[]))"
     for scope_type, value, arg in (("namespace", ["n"], ["n"]), ("user_id", "u", "u")):
         conn = _Conn()
@@ -1168,8 +1172,9 @@ async def test_the_residue_counts_the_copy_only_while_it_exists(
         for t in authority_copy.SCOPE_TABLES:
             pred, args = "namespace = ANY($2::text[])", ("o", arg)
             if scope_type == "user_id":
-                pred = f"(user_id = $2 OR {named})" if t == "knowledge_heads" else "user_id = $2"
-                args += (["u", "u-alias"],) if t == "knowledge_heads" else ()
+                people = t in named
+                pred = f"(user_id = $2 OR {named[t]})" if people else "user_id = $2"
+                args += (["u", "u-alias"],) if people else ()
             # A held document stays in ClickHouse, and a pass copies it again.
             if t in authority_copy.ADDRESS_TABLES:
                 n = len(args)

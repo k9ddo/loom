@@ -1062,6 +1062,15 @@ def _no_lineage_edges(monkeypatch) -> None:
     monkeypatch.setattr(lineage_steps, "count_before", none_counted)
 
 
+def _no_verifiers(monkeypatch) -> None:
+    """No memory names the user as its verifier in an attestation made before the census."""
+
+    async def none_naming(org, spellings, *, before=None, ch=None):
+        return dict.fromkeys(memory_steps.VERIFIER_TABLES, 0)
+
+    monkeypatch.setattr(memory_steps, "count_verifier", none_naming)
+
+
 async def _zero_gauges(*, ch=None):
     return {"orphan_entity_vectors": 0, "orphan_graph_namespaces": 0}
 
@@ -1150,6 +1159,7 @@ async def test_completed_since_deletes_only_what_the_saga_left_before_its_census
     monkeypatch.setattr(memory_steps, "count_shared_versions_before", fake_history)
     _no_living_documents(monkeypatch)
     _no_lineage_edges(monkeypatch)
+    _no_verifiers(monkeypatch)
     monkeypatch.setattr(memory_steps, "delete_shared_versions_by_namespace", fake_history_step)
     monkeypatch.setattr(memory_steps, "delete_shared_versions_by_user", no_user_history_step)
     monkeypatch.setattr(erasure_census, "residue_census", no_census)
@@ -1236,6 +1246,7 @@ async def test_completed_since_bounds_a_users_late_receipts_by_the_recorded_seco
     monkeypatch.setattr(memory_steps, "count_shared_versions_before", fake_history)
     _no_living_documents(monkeypatch)
     _no_lineage_edges(monkeypatch)
+    _no_verifiers(monkeypatch)
     monkeypatch.setattr(memory_steps, "delete_shared_versions_by_user", fake_history_step)
     monkeypatch.setattr(memory_steps, "delete_shared_versions_by_namespace", no_ns_step)
     monkeypatch.setattr(erasure_ledger, "list_completed_requests", fake_completed)
@@ -1287,6 +1298,7 @@ async def test_completed_since_exits_1_while_late_receipts_are_left(monkeypatch)
     _no_shared_history(monkeypatch)
     _no_living_documents(monkeypatch)
     _no_lineage_edges(monkeypatch)
+    _no_verifiers(monkeypatch)
     monkeypatch.setattr(erasure_ledger, "list_completed_requests", fake_completed)
     monkeypatch.setattr(graph_steps, "count_orphan_row_links", _no_orphan_links)
     monkeypatch.setattr(ledger_steps, "count_late_read_receipts", fake_late)
@@ -1343,6 +1355,7 @@ async def test_completed_since_reports_an_unread_directory_and_deletes_nothing(
     _no_shared_history(monkeypatch)
     _no_living_documents(monkeypatch)
     _no_lineage_edges(monkeypatch)
+    _no_verifiers(monkeypatch)
     monkeypatch.setattr(erasure_ledger, "list_completed_requests", fake_completed)
     monkeypatch.setattr("server.erasure.app.saga_steps.folded_spellings", directory_down)
     monkeypatch.setattr(graph_steps, "count_orphan_row_links", fake_orphans)
@@ -1363,6 +1376,7 @@ async def test_completed_since_refuses_a_row_with_no_census_time(monkeypatch) ->
     """Without a census time the namespace step is the saga's own, which deletes every
     receipt of the namespace: the row is refused before any read."""
     from server.cli import hygiene
+    from server.erasure.store import steps_pg
 
     async def no_store_call(*a, **k):
         raise AssertionError("a row with no census time is refused before any read")
@@ -1385,6 +1399,9 @@ async def test_completed_since_refuses_a_row_with_no_census_time(monkeypatch) ->
     monkeypatch.setattr(living_steps, "delete_drafts_by_user", no_store_call)
     monkeypatch.setattr(living_steps, "count_document_people_before", no_store_call)
     monkeypatch.setattr(living_steps, "scrub_document_people", no_store_call)
+    monkeypatch.setattr(memory_steps, "count_verifier", no_store_call)
+    monkeypatch.setattr(memory_steps, "scrub_verifier_by_user", no_store_call)
+    monkeypatch.setattr(steps_pg, "scrub_pg_verifier", no_store_call)
     monkeypatch.setattr("server.erasure.app.saga_steps.folded_spellings", no_store_call)
     for row in (
         _ledger_row(verified_at=None),
@@ -1829,6 +1846,7 @@ async def test_completed_since_takes_only_completed_sagas(monkeypatch, capsys) -
     _no_shared_history(monkeypatch)
     _no_living_documents(monkeypatch)
     _no_lineage_edges(monkeypatch)
+    _no_verifiers(monkeypatch)
     monkeypatch.setattr(erasure_ledger, "list_failed_requests", fake_failed)
     monkeypatch.setattr(erasure_ledger, "list_completed_requests", fake_completed)
     monkeypatch.setattr(graph_steps, "count_orphan_row_links", fake_orphans)

@@ -12983,6 +12983,29 @@ in ClickHouse as before.
      `tests/unit/test_slack_private_options.py` checks the gate; the mixed-version gate
      does not check this rule.
 
+595. **A user erasure rewrites the user as a memory's verifier** (no migration, no
+     stored form): N's user erasure writes `human:<erased>` (`process:<erased>` for a
+     service account's check) where `verified_by` of a memory of any writer names the
+     user, in `loom.memory`, `loom.memory_versions` and, under the Postgres authority,
+     the heads and the journal's rows (`pg_verified_by.scrub`, `verified_by.scrub`), and
+     its census counts the rows that still name the user (`verified_by:<table>`). N-1
+     has neither step: a user saga it runs while both builds serve completes with the
+     names left, and its census does not count them. A saga N-1 started and N resumes
+     runs both steps, which N-1's checkpoint does not list; a saga N started and N-1
+     resumes skips them, and N-1 ignores the census keys it does not know when it
+     reopens steps. Every user erasure a build without the steps completed, during the
+     roll or before it, left the names. Once every server runs N,
+     `loom erasure-re-verify --completed-since <oldest completed user erasure> --resume`
+     rewrites them, from the oldest completed user saga the ledger holds, at most 90
+     days back: for each user erasure completed since, it rewrites the attestations made
+     before the erasure's census. An older user erasure is reached only by issuing its
+     `erasure.request` again, which starts a new saga: it erases everything the user
+     holds then, what they wrote after the first erasure included. Both builds store
+     rows of one form, and a rollback needs no step.
+     `tests/unit/test_erasure_verifier_scrub.py` and
+     `tests/integration/test_decision_review.py` check N's side; the mixed-version gate
+     does not check this rule.
+
 ## What checks them
 
 `scripts/gates/mixed_version.py` (`make test-mixed-version`, the `mixed-version` CI job)

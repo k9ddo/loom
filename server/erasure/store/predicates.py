@@ -357,6 +357,11 @@ DRAFT_PERSON = (
 )
 # A document naming the user in one of `PERSON_COLUMNS`, under any of their spellings.
 DOCUMENT_PERSON = "(" + " OR ".join(names_user(c) for c in PERSON_COLUMNS) + ")"
+# A memory version of any writer whose attestation names the user as its verifier, under
+# any of their spellings: a person's confirmation, or a check by a token of their spelling.
+VERIFIED_BY_USER = names_user("verified_by")
+# The same, for an attestation made before the time bound as `{cut}`.
+VERIFIED_BY_USER_BEFORE = f"({VERIFIED_BY_USER} AND verified_at < {{cut:DateTime}})"
 # A receipt naming the user: as the end user the read ran as, the token's subject, the
 # person the read was made for, or a `user:` member of its audience, under any of the
 # user's spellings (`spellings`, as for `MISS_ASKER`). The columns keep the case the token

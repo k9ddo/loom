@@ -92,14 +92,19 @@ from server.erasure.store.steps_item_links import (
     LINK_USER,
     SPELLED,
 )
-from server.erasure.store.steps_memory import SESSION_OUTCOME_TABLES, TERM_AGGREGATE_TABLES
+from server.erasure.store.steps_memory import (
+    SESSION_OUTCOME_TABLES,
+    TERM_AGGREGATE_TABLES,
+    VERIFIER_TABLES,
+    count_verifier,
+)
 from server.erasure.store.steps_pg import (
     GOVERNANCE_OUTBOX_REASON,
     PG_CENSUS,
     erased_message_terms,
     erased_messages,
     pg_census,
-    pg_document_person,
+    pg_people,
     pg_residue,
 )
 from server.knowledge.domain.source_bindings import (
@@ -119,6 +124,12 @@ _OBJECT_OWNER = "documents.tombstone"
 # The same for the parts of the scope's compiler-tier uploads kept there.
 PART_RESIDUE = "objects.code_scip_parts"
 _PART_OWNER = "code_index.purge"
+
+# A user scope's count of the memory versions of any writer that name the user as their
+# verifier (`steps_memory.count_verifier`), by census key, and the step that rewrites them,
+# beside the `Substrate` entries of those tables, which count the user's own rows.
+VERIFIER_RESIDUE = {f"verified_by:{t}": t for t in VERIFIER_TABLES}
+_VERIFIER_OWNER = "verified_by.scrub"
 
 # Canonical sign-in owners are independent of namespace and end-user scopes.
 # Their private lifecycle physically erases provider identity and credential history;
@@ -1679,10 +1690,20 @@ def scope_predicate(table: str, scope_type: str) -> str | None:
     return next((s.predicate(scope_type) for s in _CENSUS if s.table == table), None)
 
 
+def _verifier_keys(scope_type: str) -> list[str]:
+    """`VERIFIER_RESIDUE`'s keys, which only a user scope counts."""
+    return list(VERIFIER_RESIDUE) if scope_type == "user_id" else []
+
+
 def census_tables(scope_type: str) -> list[str]:
     """The substrates the census covers for a scope (exposed for tests/docs): the
-    ClickHouse tables, then the Postgres authority's (`pg:`)."""
-    return [*(s.table for s in _CENSUS if s.counted_in(scope_type)), *_pg_census(scope_type)]
+    ClickHouse tables, a user's verifier keys (`VERIFIER_RESIDUE`), then the Postgres
+    authority's (`pg:`)."""
+    return [
+        *(s.table for s in _CENSUS if s.counted_in(scope_type)),
+        *_verifier_keys(scope_type),
+        *_pg_census(scope_type),
+    ]
 
 
 # Census tables a namespace lookup leaves out: each row sits beside rows the lookup reads
@@ -1728,6 +1749,8 @@ def step_owners(scope_type: str) -> dict[str, tuple[str, ...]]:
         step = s.owner(scope_type)
         if step is not None:
             out.setdefault(step, []).append(s.table)
+    if keys := _verifier_keys(scope_type):
+        out[_VERIFIER_OWNER] = keys
     for table, step in _pg_census(scope_type).items():
         out.setdefault(step, []).append(table)
     return {k: tuple(v) for k, v in out.items()}
@@ -1843,8 +1866,9 @@ async def _pre_copy_residue(
 ) -> dict[str, int]:
     """A `loom authority migrate` pre-copy's rows of the scope while one exists, nothing
     otherwise, counted as `pg_residue` counts the Postgres authority's: for a user, the
-    document heads that name the user as a person too, and never a document a legal hold
-    keeps, which a pass copies again after the erasure's removal."""
+    document heads that name the user as a person and the memory rows that name them as
+    the verifier too, and never a document a legal hold keeps, which a pass copies again
+    after the erasure's removal."""
     copy = await authority_copy.marker(ch)
     if copy is None:
         return {}
@@ -1857,7 +1881,7 @@ async def _pre_copy_residue(
         scope_type,
         scope_value,
         spellings=spellings,
-        named=pg_document_person("$3"),
+        named=pg_people("$3"),
         held=held,
     )
 
@@ -1935,6 +1959,9 @@ async def table_residue(
     if scope_type == "user_id":
         for table, n in (await _erased_message_residue(org, params, ch)).items():
             out[table] += n
+        with _count_deadline(scope_type):
+            verifiers = await count_verifier(org, params["spellings"], ch=ch)
+        out.update({key: verifiers[table] for key, table in VERIFIER_RESIDUE.items()})
     out.update(await copy_residue(org, scope_type, scope_value, ch=ch))
     return out
 

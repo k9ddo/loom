@@ -117,6 +117,18 @@ async def keys_deleted(org: str, erasure_id: str) -> bool:
     )
 
 
+async def step_marked(conn: Any, org: str, erasure_id: str, step: str) -> bool:
+    """Whether saga `erasure_id`'s row records `step` (`mark_step`), read on `conn`."""
+    return bool(
+        await conn.fetchval(
+            "SELECT $3 = ANY(pg_steps) FROM loom.erasure_ledger WHERE org = $1 AND id = $2",
+            org,
+            UUID(erasure_id),
+            step,
+        )
+    )
+
+
 async def unmark_steps(org: str, erasure_id: str, steps: Sequence[str]) -> None:
     """Drop `steps` from the row's `pg_steps`: a census reopened them, so until they
     commit again a replay after a restore runs them."""

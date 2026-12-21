@@ -1132,22 +1132,23 @@ sections from ClickHouse with no barrier.
 
 A lane claims each delivery under a new token and a lease of
 `LOOM_PG_PUBLISH_LEASE_SECONDS` (5), renewed before each send, so a send starts no insert
-past its lease, an erasure waits out those leases, a redaction's fence ends them, and a
-target is cleared only under the claim's token. A commit's delivery has no sender before
-the first claim, so that claim's completion deletes it at once; one a claim took over from
-another sender stays settled until the retention sweep has waited that sender out. A
-writer that writes ClickHouse rows of its own under its commit's lease (a copy's
-follow-ups, `lifecycle.insert_versions_over_heads`) is its deliveries' first holder, for
-`LOOM_PG_PUBLISH_LEASE_SECONDS`, and hands them over to the lanes when it is done. It sends
-none of their memory or audit rows: once every follow-up returned, none of its inserts can
-still land, so its lease ends the insert bound ago and the lane sends their audit rows at
-once. The lane's claim takes a token past the writer's (`pg_memory.FIRST_TOKEN`), and a
-completion cannot tell a hand-over from a takeover by that token, so the delivery stays
-settled for the insert bound after the send even when nothing of the writer's is left to
-wait for. A send ClickHouse refuses goes again in halves by namespace, then claim by claim,
-so a row it keeps refusing holds back only its own commit. A commit's stub
-(`embedding_dim = 0`) goes only once the commit's rows have landed, since the embedding
-worker fills a stub by the head ClickHouse holds.
+past its lease, an erasure waits out those leases, the fence of a redaction or of a user
+erasure's verifier rewrite (`pg_verified_by.scrub`), which both rewrite rows in place,
+ends them, and a target is cleared only under the claim's token. A commit's delivery has
+no sender before the first claim, so that claim's completion deletes it at once; one a
+claim took over from another sender stays settled until the retention sweep has waited
+that sender out. A writer that writes ClickHouse rows of its own under its commit's lease
+(a copy's follow-ups, `lifecycle.insert_versions_over_heads`) is its deliveries' first
+holder, for `LOOM_PG_PUBLISH_LEASE_SECONDS`, and hands them over to the lanes when it is
+done. It sends none of their memory or audit rows: once every follow-up returned, none of
+its inserts can still land, so its lease ends the insert bound ago and the lane sends
+their audit rows at once. The lane's claim takes a token past the writer's
+(`pg_memory.FIRST_TOKEN`), and a completion cannot tell a hand-over from a takeover by
+that token, so the delivery stays settled for the insert bound after the send even when
+nothing of the writer's is left to wait for. A send ClickHouse refuses goes again in
+halves by namespace, then claim by claim, so a row it keeps refusing holds back only its
+own commit. A commit's stub (`embedding_dim = 0`) goes only once the commit's rows have
+landed, since the embedding worker fills a stub by the head ClickHouse holds.
 
 Read-your-writes: `memory.get` and the other point reads answer from Postgres, current
 at the commit. A `memory.search` scores the revisions the lanes have not sent yet from

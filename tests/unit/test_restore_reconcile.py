@@ -68,6 +68,9 @@ _ACCESS = {
 # A user's email aliases: the head's step, and the ClickHouse step after it, both finding the
 # rows by the user's spellings.
 _ALIASES = {"pg_person_aliases.delete": "person_aliases.delete"}
+# The user as a memory's verifier: the Postgres step, and the ClickHouse step after it, both
+# finding the memories of any writer by the user's spellings.
+_VERIFIERS = {"pg_verified_by.scrub": "verified_by.scrub"}
 
 
 async def _zero_knowledge(*a: Any, **k: Any) -> int:
@@ -211,7 +214,7 @@ def test_a_postgres_restore_runs_only_the_postgres_steps(scope_type: str, steps:
     # Every Postgres-only step of the scope: the namespace's own have no user axis (the
     # suites', the vector index state's, the unsent task events' and the allowlist's, each
     # of which names user '-': `steps_pg.PG_NAMESPACE_ONLY`, and the source registry's), and
-    # a user's access heads no namespace axis.
+    # a user's access heads, aliases and attestations no namespace axis.
     namespace_only = {
         "pg_suites.delete",
         "pg_vector_state.delete",
@@ -221,7 +224,7 @@ def test_a_postgres_restore_runs_only_the_postgres_steps(scope_type: str, steps:
         "pg_source_push.delete",
         "pg_knowledge_mirrors.forget",
     }
-    other = namespace_only if scope_type == "user_id" else {*_ACCESS, *_ALIASES}
+    other = namespace_only if scope_type == "user_id" else {*_ACCESS, *_ALIASES, *_VERIFIERS}
     assert PG_ONLY_STEPS - other <= ran and "idempotency.delete" in ran
     assert ("pg_vector_state.delete" in ran) == (scope_type == "namespace")
     # Not the capture of what the removed deliveries landed: ClickHouse holds what the
@@ -1962,7 +1965,7 @@ def test_each_restore_replays_its_own_half_of_a_users_access_erasure(
     names = [n for n, _ in USER_STEPS]
     on_postgres = _names(replay._replayed("user_id", "postgres"))
     on_clickhouse = _names(replay._replayed("user_id", "clickhouse"))
-    for postgres, clickhouse in {**_ACCESS, **_ALIASES}.items():
+    for postgres, clickhouse in {**_ACCESS, **_ALIASES, **_VERIFIERS}.items():
         # Ahead of its ClickHouse step, with only Postgres steps between the two.
         ahead, behind = names.index(postgres), names.index(clickhouse)
         assert ahead < behind and set(names[ahead:behind]) <= PG_ONLY_STEPS
@@ -2215,13 +2218,14 @@ def test_the_failover_check_counts_the_access_heads_left_to_run(
 ) -> None:
     """On a promoted node an access step the ledger row does not mark would change the grant,
     invitation, group, registry and tree rows naming the user, those committed after the erasure among
-    them: the later-writes count asks for them."""
+    them, and the verifier step the attestations made since: the later-writes count asks for
+    them."""
     from server.erasure.store import pg_ledger, steps_pg
 
     asked: list[set[str]] = []
 
     async def marked(org: str, erasure_id: str) -> set[str]:
-        return set(PG_ONLY_STEPS) - {*_ACCESS, *_ALIASES}
+        return set(PG_ONLY_STEPS) - {*_ACCESS, *_ALIASES, *_VERIFIERS}
 
     async def written_after(*args: Any, **kw: Any) -> int:
         asked.append(args[-1])
@@ -2237,7 +2241,7 @@ def test_the_failover_check_counts_the_access_heads_left_to_run(
     monkeypatch.setattr(replay, "census_spellings", census_spellings)
     entry = {**_completed(), "completed_at": _now()}
     assert asyncio.run(replay._written_after(entry)) == 1
-    assert asked == [{*_ACCESS, *_ALIASES}]
+    assert asked == [{*_ACCESS, *_ALIASES, *_VERIFIERS}]
 
 
 def _steps(monkeypatch: pytest.MonkeyPatch, order: list[str], fail: bool = False) -> None:

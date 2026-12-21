@@ -247,6 +247,16 @@ user left to rewrite; the next pass copies them again. The step writes to the co
 Postgres, so such a run needs `LOOM_PG_DSN`, and without it ends with that error at the
 first completed user saga.
 
+For a completed user saga, `--completed-since` also counts the memories of any writer that
+name the user as their verifier in an attestation made before the census, which an erasure
+run by a build without `verified_by.scrub` left, and with `--resume` rewrites them to
+`<erased>` through the saga's `pg_verified_by.scrub` and `verified_by.scrub` steps, bounded
+to that time ([the saga](../features/memory/retention-and-erasure.md#the-saga)). Every user
+erasure such a build completed left them, so after upgrading run it from the oldest
+completed user saga the ledger holds, at most 90 days back. A user erasure older than that
+is reached only by issuing its `erasure.request` again, which starts a new saga: it erases
+everything the user holds then, what they wrote after the first erasure included.
+
 `--purge` takes the completed sagas an older build may have tombstoned rather than deleted:
 those whose ledger row says `purge` false, and a single namespace's that completed before
 the ledger kept a census, which recorded the `purge` asked for and tombstoned anyway. With
