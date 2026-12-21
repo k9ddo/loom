@@ -13054,6 +13054,7 @@ in ClickHouse as before.
 
 579. **The local embedders `local:arctic-m-v2` and `local:qwen3-0.6b`, and stored
 
+
 583. **The local embedders `local:arctic-m-v2` and `local:qwen3-0.6b`, and stored
      vectors embedded as documents** (no migration): N lists two local aliases N-1 does
      not. A model configuration saved with either one (Settings › Models & keys,
