@@ -542,36 +542,20 @@ class LocalEmbedder:
     ) -> list[float]:
         """The vector of one query, as sent (its prefix on), from an inference on the query
         `lane`, shared by the callers that send the same text while it waits its turn or
-        runs: those of the org the query cache keys by, or, under private work, those of the
-        one request (`_lane_key`). Each awaits it through `asyncio.shield`, as
-        `_ensure_loaded` shares a load, so a caller cancelled while it waits, as a search's
-        bound cancels a try, leaves it in place, and the try's retry joins it and takes its
-        vector, where a second inference would queue behind it on the lane's one thread and
-        leave the retry the rest of the first plus a whole one within its own bound.
+        runs: those of the org the query cache keys by (`genai.cache_org`), so a search's
+        time never tells one org of another's query, or, under private work, those of the
+        one request (`RequestWork.share_key`). A call outside a request (a worker, a
+        rebuild, the CLI) shares none, and its cancel drops its inference while it waits
+        its turn (`_lane_key`). Each caller awaits it through `asyncio.shield`, so a
+        search's bound that cancels a try leaves it in place for the try's retry.
 
-        A caller that left still counts for one search bound (`memory_search_embed_bound_s`):
-        its retry reaches the lane within that, after the query cache reads it makes first,
-        or its own bound cancels it. An inference whose callers have all been gone that long
-        when its turn comes (a search that failed at its last try, a leg its request's
-        deadline cut) does not run, so a failed search leaves the lane no work once a bound
-        has passed, and a caller that comes after that starts another. One a caller left
-        without its vector, before its end or before the event loop handed it the vector,
-        keeps that vector (the org's query cache holds it only once a caller received it,
-        and private work's none) while the last of its callers still counts, even when
-        another caller received it: a retry that reaches the lane meanwhile, or another
-        caller with its key that sends the same text, takes it, and the first query a
-        request sends to the lane after that drops it (`_drop_kept`). A failure
-        raises in every caller waiting on it, is not kept, and the next call sends the text
-        again.
-
-        Keyed by org as the query cache and its flights are (`genai.cache_org`), so a
-        search's time never tells one org of another's query. Private work, whose vectors
-        that cache keeps none of, shares within its request only: the sections of a read of
-        mirrored items run at once and embed the same query, and a try's retry is the same
-        request's. Its kept vector stays no longer than another (`_drop_kept`), and its key
-        holds an object only that request's bag names (`RequestWork.share_key`), so no other
-        request reaches it. A call outside a request (a worker, a rebuild, the CLI) shares
-        none, and its cancel drops its inference while it waits its turn."""
+        A caller that left counts for one search bound (`memory_search_embed_bound_s`), and
+        an inference whose callers have all been gone that long at its turn does not run.
+        When one of its callers left without the vector (before its end, or before the loop
+        delivered it), the vector stays for callers with its key until one bound after the
+        inference's last caller left (`_drop_kept`); one that takes it once kept does not
+        extend that. A failure raises in every caller waiting on it and is not kept.
+        docs/architecture/llm-architecture.md says why the lane shares."""
         from server.settings import settings
 
         def infer() -> list[float]:
@@ -629,10 +613,8 @@ class LocalEmbedder:
                 flight.waiters -= 1
                 if not kept:  # a kept vector stays only as long as its own callers count
                     flight.left = _monotonic()
-                # A caller leaving without the vector the inference ended with (a bound
-                # cancelled it before the loop delivered it) keeps it, as one gone before
-                # the end does: `landed` may have removed it while that caller, or another
-                # that then received it, still waited. A new flight under the key stays.
+                # A caller that left without the vector keeps it, even once `landed` has
+                # removed it; a newer flight under the key stays.
                 if not received:
                     flight.missed = True
                     if flight.future.done() and not _failed(flight.future):

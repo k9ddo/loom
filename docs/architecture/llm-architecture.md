@@ -119,8 +119,9 @@ query names, a respelled identifier or a HyDE passage) share one vector: the one
 for the org, or, under [private work](live-broker.md#private-work), which caches none,
 on a model with a query lane (`local:qwen3-0.6b`), the inference another leg of the
 request has queued or is running, or one a caller left without its vector, kept until
-one search bound after the last caller left. None waits behind a document
-(`SEARCH_QUERY_CALLS` in `tests/unit/test_embed_purpose_census.py`).
+one search bound after the inference's last caller left (one that takes the kept vector
+does not extend it). None waits behind a document (`SEARCH_QUERY_CALLS` in
+`tests/unit/test_embed_purpose_census.py`).
 
 Every other query keeps the input limit: `code.ask`'s question, `code.search`'s query (an
 issue body it embeds by its first 512 words) and hypothetical passage, the duplicate
