@@ -133,6 +133,7 @@ _DATA_TABLES = frozenset(
         "loom.extraction_policies",
         "loom.graph_projections",
         "loom.idempotency",
+        "loom.knowledge_catalog_index",
         "loom.knowledge_gaps",
         "loom.knowledge_group_members",
         "loom.knowledge_held_items",

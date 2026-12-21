@@ -883,6 +883,7 @@
  "mcp_auth_mode": "required",
  "mcp_code_tools": false,
  "mcp_code_upload_tools": false,
+ "mcp_loom_search_catalog_min_similarity": 0.3,
  "mcp_loom_search_floor_mode": "drop",
  "mcp_loom_search_foreign_margin": 0.08,
  "mcp_loom_search_knowledge_min_similarity": 0.3,

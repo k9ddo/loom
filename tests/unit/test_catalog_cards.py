@@ -878,6 +878,9 @@ def test_a_registered_providers_cards_follow_the_sources_by_type(
                 card("registration", "elsewhere", OTHER),
             ]
 
+        async def index_lines(self, org: str, namespace: str) -> list[catalog.IndexLine]:
+            return []
+
     monkeypatch.setattr(catalog, "_providers", [])
     catalog.register_provider(_Provider())
     out = _ask()

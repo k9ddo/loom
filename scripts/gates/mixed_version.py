@@ -702,6 +702,7 @@ class Scenario:
         self.parked_pages_across()
         self.catalog_cursor_across()
         self.fetch_tool_rename_across()
+        self.catalog_section_across()
         self.guarded_writes_across()
         self.publication_across()
         self.stored_length_across()
@@ -2449,6 +2450,35 @@ class Scenario:
         except AssertionError as e:
             print(f"  {e}")
             self.check(False, "each build answers tools/list and tools/call over MCP")
+
+    def catalog_section_across(self) -> None:
+        """`search.query` over the gate's namespace, and `knowledge.get` of the
+        `catalog://` address of a card the namespace does not hold. N answers a `catalog`
+        section, and the address as `found: false`. A base build without the section
+        answers the search without one and looks the address up as a document it does not
+        hold, `found: false`; a base build that has it answers as N does."""
+        tree = self.builds["N-1"].tree
+        base_knows = (tree / "server" / "knowledge" / "app" / "catalog_section.py").exists()
+        scope = {"org": self.org, "namespace": self.ident["namespace"]}
+        search = {**self.ident, "query": "mixed-version catalogue", "namespace_scope": "this"}
+        address = f"catalog://{scope['namespace']}/absent-card"
+        for label in self.builds:
+            try:
+                out = self.call(label, "search.query", search)
+                fetched = self.call(label, "knowledge.get", {**scope, "source_uri": address})
+            except AssertionError as e:
+                print(f"  {e}")
+                self.check(False, f"{label} answers search.query and knowledge.get")
+                continue
+            sectioned = isinstance(out.get("catalog"), dict)
+            if label == "N" or base_knows:
+                self.check(sectioned, f"{label} answers search.query with a catalog section")
+            else:
+                self.check(not sectioned, "N-1 answers search.query without a catalog section")
+            self.check(
+                fetched.get("found") is False,
+                f"{label} answers the catalog:// address of an absent card as found: false",
+            )
 
     def publication_across(self) -> None:
         """A publication the Python SDK writes on each build and reads on the other: the

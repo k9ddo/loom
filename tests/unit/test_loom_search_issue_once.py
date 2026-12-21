@@ -14,7 +14,7 @@ import pytest
 
 from server.knowledge.api.models_conversations import ConversationSearchOutput
 from server.knowledge.api.models_knowledge import KnowledgeSearchOutput, _SearchHit
-from server.knowledge.app import knowledge_search, source_access
+from server.knowledge.app import catalog_section, knowledge_search, source_access
 from server.memory.api.models_search import MemorySearchOutput
 from server.memory.app.loom_search import fanout, tracker_leg
 from server.memory.app.loom_search.answer_first import Lead
@@ -180,7 +180,11 @@ def _install(monkeypatch: pytest.MonkeyPatch, links: list[str | None]) -> None:
     async def conversations(*_args: Any, **_kwargs: Any) -> ConversationSearchOutput:
         return turns_found()
 
+    async def catalog(*_args: Any, **_kwargs: Any) -> tuple[list[Any], None]:
+        return [], None
+
     monkeypatch.setattr(knowledge_search, "resolve_search", resolve)
+    monkeypatch.setattr(catalog_section, "search", catalog)
     monkeypatch.setattr(knowledge_search, "run_checked_search", leaf)
     monkeypatch.setattr("server.memory.app.loom_search.plan.prepare", prepare)
     monkeypatch.setattr("server.auth.fanout.namespaces_to_search", namespaces)

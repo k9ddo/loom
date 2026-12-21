@@ -70,6 +70,10 @@ async def build_plan(input: SearchInput, *, parked: ParkedPage | None = None) ->
     repo_namespace = await repo_namespace_in_scope(input.org)
     narrowed = request_scope().narrowed
     sections = set(input.sections or SECTION_NAMES)
+    if input.sections is None and not input.page.strip():
+        # The catalogue cards come with a first page of every search that names no
+        # sections; a later page continues the hits of the others.
+        sections.add("catalog")
     filters = plan_filters(input)
     # Under a literal filter the tracker section is skipped (`filter_skip`): no discovery.
     prepared = "tracker" in sections and not (input.reviewed_only or narrowed or filters)

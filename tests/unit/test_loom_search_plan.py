@@ -117,7 +117,7 @@ async def test_a_caller_with_no_tracker_namespace_has_no_tracker_section(
     namespace, so the answer names a leg that does not exist for them."""
     plan = await loom_plan.build_plan(_input())
     assert asked.trackers == 1
-    assert plan.sections == {"memory", "knowledge", "profile", "conversations"}
+    assert plan.sections == {"memory", "knowledge", "profile", "conversations", "catalog"}
     assert plan.tracker is None
 
 

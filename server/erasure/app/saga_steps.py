@@ -65,7 +65,7 @@ from server.erasure.store.mutations import (
     wait_for_saga_mutations,
 )
 from server.identity.app import ontology_refs
-from server.knowledge.app import ingest_jobs, source_claims
+from server.knowledge.app import catalog_section, ingest_jobs, source_claims
 from server.knowledge.app import mirrors as knowledge_mirrors
 from server.knowledge.app.mcp_worker_credentials import REVOKE_WAIT_S, revoke_for_namespaces
 from server.knowledge.app.sources import retire_frozen_sources, retire_sources_of
@@ -605,6 +605,15 @@ async def _step_retire_knowledge_sources_by_ns(org: str, namespace: _NS) -> int:
     if pg.enabled():
         return await retire_frozen_sources(org, namespaces_of(namespace))
     return await retire_sources_of(org, namespaces_of(namespace), wait_s=_SOURCE_RETIRE_WAIT_S)
+
+
+async def _step_delete_catalog_index_by_ns(org: str, namespace: _NS) -> int:
+    """The namespace's catalogue lines, under each namespace's index lease: a refresh
+    that read the sources before `knowledge_sources.retire` writes no line after the
+    delete, and one that starts later finds no source to index."""
+    names = namespaces_of(namespace)
+    async with catalog_section.index_leases(org, names, wait_s=_SOURCE_RETIRE_WAIT_S):
+        return await ledger_steps.delete_catalog_index_by_namespace(org, namespace)
 
 
 async def _step_retire_pg_knowledge_sources_by_ns(org: str, namespace: _NS) -> int:
@@ -1730,6 +1739,7 @@ NAMESPACE_STEPS: tuple[NamespaceStep, ...] = (
     ("authority_copy.forget", forget_copy_by_ns),
     ("knowledge_source_listings.delete", ledger_steps.delete_source_listings_by_namespace),
     ("knowledge_source_stats.delete", ledger_steps.delete_source_stats_by_namespace),
+    ("knowledge_catalog_index.delete", _step_delete_catalog_index_by_ns),
     ("knowledge_group_members.delete", ledger_steps.delete_group_members_by_namespace),
     ("knowledge_mirrors.forget", _step_forget_mirrors_by_ns),
     ("pg_knowledge_mirrors.forget", _step_forget_pg_knowledge_mirrors_by_ns),

@@ -1370,6 +1370,8 @@ NOT_CONTENT: dict[str, str] = {
     "server.memory.api.models_lifecycle:MemoryStackOutput.section_counts": "count",
     "server.memory.api.models_lock:MemoryLockOutput.locked_by": "id",
     "server.memory.api.models_lock:MemoryUnlockOutput.unlocked_by": "id",
+    "server.memory.api.models_loom_search:CatalogSearchSection.cut_off": "enum",
+    "server.memory.api.models_loom_search:CatalogSearchSection.skipped": "enum",
     "server.memory.api.models_loom_search:DecisionQuoteHit.offset_text": "server_text",
     "server.memory.api.models_move:MemoryMoveOutput.advisories": "server_text",
     "server.memory.api.models_move:MemoryMoveOutput.sensitivity": "enum",

@@ -296,6 +296,12 @@ type CatalogColumn = wire.CatalogColumn
 // CatalogItem is a model used by Loom operations.
 type CatalogItem = wire.CatalogItem
 
+// CatalogSearchHit is a model used by Loom operations.
+type CatalogSearchHit = wire.CatalogSearchHit
+
+// CatalogSearchSection is a model used by Loom operations.
+type CatalogSearchSection = wire.CatalogSearchSection
+
 // CatalogTable is a model used by Loom operations.
 type CatalogTable = wire.CatalogTable
 

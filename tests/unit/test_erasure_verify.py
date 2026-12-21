@@ -146,10 +146,10 @@ def test_census_covers_every_substrate_and_counts_every_row() -> None:
     # suggestions and rejections, the sources' exclusion rules, the speaker suppression
     # entries, the live sources' approved operations, the pages of cut live results, the
     # catalogue's counts and clocks of each source, the links, aliases, facet values,
-    # derivation records and audit samples derived from its items, the vocabulary refs
-    # anchored in a code namespace, and the staged shipments of an index another Loom
-    # instance built
-    assert len(out) == 165 and sum(out.values()) == 0
+    # derivation records and audit samples derived from its items, the catalogue's index
+    # lines, the vocabulary refs anchored in a code namespace, and the staged shipments of
+    # an index another Loom instance built
+    assert len(out) == 166 and sum(out.values()) == 0
     # A tombstoned row is residue too: no count reads FINAL or a live predicate.
     for sql, _ in ch.query_one_calls:
         assert " FINAL" not in sql and "tombstoned_at" not in sql, sql

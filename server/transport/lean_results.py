@@ -722,6 +722,20 @@ def lean_conversation_hits(section: Any, bodies: Any, home_ns: str = "") -> None
             h.pop("namespace", None)
 
 
+def lean_catalog_hits(section: Any, home_ns: str) -> None:
+    """Trim the catalogue hits in place: `evidence`, which every one holds as
+    `discovery`, and `namespace` when it is the caller's home namespace (`next` still
+    names it)."""
+    hits = section.get("results") if isinstance(section, dict) else None
+    for h in hits if isinstance(hits, list) else ():
+        if not isinstance(h, dict):
+            continue
+        if h.get("evidence") == "discovery":
+            h.pop("evidence")
+        if home_ns and h.get("namespace") == home_ns:
+            h.pop("namespace")
+
+
 def lean_search_result(
     payload: Any,
     arguments: dict[str, Any] | None,
@@ -760,6 +774,7 @@ def lean_search_result(
         reads_by_address=reads_by_address,
     )
     lean_conversation_hits(out.get("conversations"), bodies, home_ns)
+    lean_catalog_hits(out.get("catalog"), home_ns)
     # The answer carries its coverage block whole.
     coverage = payload.get("coverage") if isinstance(payload, dict) else None
     if coverage is not None:

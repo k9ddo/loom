@@ -3858,6 +3858,11 @@ class McpSettings(BaseModel):
     # out when the request sets no `min_similarity`. A literal match (under `literal:
     # "auto"`, a words or key match too) is kept at any similarity.
     mcp_loom_search_knowledge_min_similarity: float = 0.30
+    # Cosine similarity a catalogue card's line needs to be a loom_search hit; a card whose
+    # name the query names exactly is served whatever its similarity.
+    mcp_loom_search_catalog_min_similarity: Annotated[float, LIVE] = Field(
+        default=0.30, ge=0.0, le=1.0
+    )
     # loom_search's profile leg: sections the words missed pass by cosine
     # against `label\nvalue` at this hard floor. 0 = lexical only.
     mcp_loom_search_profile_min_similarity: float = 0.38

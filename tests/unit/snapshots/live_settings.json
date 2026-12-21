@@ -237,6 +237,7 @@
  "max_in_flight_requests",
  "max_in_flight_upload_bytes",
  "max_in_flight_uploads",
+ "mcp_loom_search_catalog_min_similarity",
  "mcp_loom_search_tracker_timeout_s",
  "mcp_reply_max_chars",
  "memory_ask_aggregational_window",

@@ -377,8 +377,13 @@ GENERIC_SQL_EXCLUSIONS = {
     "server/identity/store/ontology_refs.py": {
         ("delete_code_namespace", "DELETE FROM", "{TABLE}"): 1
     },
-    # A namespace erasure's source cards, on `TABLE_CARDS`, loom.knowledge_source_cards.
-    "server/knowledge/store/catalog.py": {("delete_namespaces", "DELETE FROM", "{TABLE_CARDS}"): 1},
+    "server/knowledge/store/catalog.py": {
+        # A namespace erasure's source cards, on `TABLE_CARDS`, loom.knowledge_source_cards.
+        ("delete_namespaces", "DELETE FROM", "{TABLE_CARDS}"): 1,
+        # The catalogue index's tombstones past their keep, by literal key and cutoff, on
+        # `TABLE_INDEX`, loom.knowledge_catalog_index.
+        ("purge_index_tombstones", "DELETE FROM", "{TABLE_INDEX}"): 1,
+    },
     # A decision's review records on `TABLE`, loom.decision_reviews: an upgrade record an
     # erasure reached after it was stored, and every record of a purged decision.
     "server/memory/store/decision_reviews.py": {

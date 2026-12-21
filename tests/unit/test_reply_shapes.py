@@ -66,7 +66,13 @@ PAGES_ITSELF = {
 DECLARED = {
     "search.query": (
         "items",
-        ("memory.results", "knowledge.results", "conversations.results", "tracker.results"),
+        (
+            "memory.results",
+            "knowledge.results",
+            "conversations.results",
+            "tracker.results",
+            "catalog.results",
+        ),
         ("top_k", "sections", "bodies"),
     ),
     "knowledge.search": ("items", ("results",), ("top_k",)),

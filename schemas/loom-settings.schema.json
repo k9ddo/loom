@@ -5160,6 +5160,13 @@
           "type": "boolean",
           "description": "Serve the upload ops (code.scip_ingest, code.scip_status, code.paths_ingest, code.paths_status) over MCP, which hides them when off. On, a compiler-tier upload is accepted, on every transport, only for a namespace that has a repository entry."
         },
+        "mcp_loom_search_catalog_min_similarity": {
+          "default": 0.3,
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "type": "number",
+          "description": "Cosine similarity a catalogue card's line needs to be a loom_search hit; a card whose name the query names exactly is served whatever its similarity."
+        },
         "mcp_loom_search_floor_mode": {
           "default": "drop",
           "enum": [
