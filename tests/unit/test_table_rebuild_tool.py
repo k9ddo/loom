@@ -2545,6 +2545,16 @@ def test_a_drop_given_a_time_stopped_before_it_read_its_start_keeps_the_time(
     assert f"{_DROP} --history-checked {_at(10)} --yes`" in _next(capsys.readouterr().out)
 
 
+def test_a_forward_runs_flag_reaches_no_rollback_it_names(capsys: Any) -> None:
+    """A forward run's `--history-checked` is bare and reads no start: on a table a rollback
+    exchanged, its refusal names the rollback's resume without the flag, whose own check
+    then asks for one where a listing may be cut."""
+    ch = _CH(**_exchanged(_rolled_back_tables()))
+    assert _run(ch, "--history-checked", "--yes") == tool.REFUSED and ch.commands == []
+    step = _next(capsys.readouterr().out)
+    assert f"{_ROLLBACK} --since <v> --yes`" in step and "--history-checked" not in step
+
+
 def _cut(on_live: list[tuple[Any, ...]], on_copy: list[tuple[Any, ...]]) -> _CH:
     """After a rollback's exchange, the live table (the old layout) and the copy took
     `on_live` and `on_copy`, and the server keeps one finished mutation: both listings may
