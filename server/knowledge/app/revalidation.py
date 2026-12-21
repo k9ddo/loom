@@ -1,6 +1,6 @@
-"""Revalidation: the last phase of a source's sync turn, which hands a kind's revalidator
-the stored copies its listing cannot vouch for, oldest-checked first
-(docs/architecture/document-sources.md#revalidation).
+"""Revalidation: the last phase of a source's sync turn that reads the upstream, which
+hands a kind's revalidator the stored copies its listing cannot vouch for, oldest-checked
+first (docs/architecture/document-sources.md#revalidation).
 
 Some kinds list or feed changes in a way that cannot report a deletion, a move, or an edit
 to a child record that leaves the parent's stamp alone. Such a kind registers a
@@ -159,13 +159,13 @@ def revalidator_for(kind: str) -> Revalidator | None:
 async def run_phase(
     src: KnowledgeSource, state: Mapping[str, str], run: Pass, turn: TurnResult
 ) -> None:
-    """The source's revalidation pass, the last phase of its turn, from the sync state
-    `state` the turn started on: hand up to the setting's count of due copies to the
-    kind's revalidator, and record the rotation in `turn.kind_state`. Nothing runs for a
-    kind with no revalidator, with the setting at 0, for a mirrored source, after a turn
-    that does not end ok or once the pass's bounds are reached. A failure records the
-    pass as `error` and leaves the rotation as stored; the turn's status stands, a budget
-    store outage during the pass included."""
+    """The source's revalidation pass, the last phase of its turn that reads the upstream,
+    from the sync state `state` the turn started on: hand up to the setting's count of due
+    copies to the kind's revalidator, and record the rotation in `turn.kind_state`.
+    Nothing runs for a kind with no revalidator, with the setting at 0, for a mirrored
+    source, after a turn that does not end ok or once the pass's bounds are reached. A
+    failure records the pass as `error` and leaves the rotation as stored; the turn's
+    status stands, a budget store outage during the pass included."""
     rv = revalidator_for(src.kind)
     limit = settings.knowledge_revalidate_items_per_pass
     if rv is None or limit == 0 or source_sync._mirrored(src) or not _ends_ok(turn):

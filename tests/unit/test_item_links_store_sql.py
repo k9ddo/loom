@@ -1,17 +1,18 @@
 """The link writer's statements on clickhouse-local, over the production tables and views
 (`server.knowledge.store.item_links`): the keyed reads answer the newest version of each
 key, tombstones included, for the owners asked in the org and namespace asked; the
-derivation records read their newest version. A source's retraction tombstones the live
-rows of its asserter classes and every alias of the items whose pending or current record
-it wrote, the end rows and the owner-keyed aliases with them, then marks those records
-retracted, last: a declarer's rows, another source's items and another org's or
-namespace's rows stay, a failed statement leaves the records for the retry, and a second
-run writes nothing.
+derivation records read their newest version. A source's retraction marks the pending or
+current records it wrote `pending`, tombstones the live rows of its asserter classes and
+every alias of those items, the end rows and the owner-keyed aliases with them, then
+marks the records retracted, last: a declarer's rows, another source's items and another
+org's or namespace's rows stay, a failed statement leaves the records pending for the
+retry, and a second run writes nothing.
 
 A defect these fail on: a read that keeps an older version of a key or another owner's
 rows; a tombstone that skips its end rows or loses its owner's identity; a filter that
 reads a replacement's column (`SELECT * REPLACE`); a class term that owns `board:o/70`
-for `board:o/7`; a record statement that runs before the rows it selects owners for.
+for `board:o/7`; a record statement that runs before the rows it selects owners for; a
+failure that leaves a record `current` over tombstoned links.
 Skips without the clickhouse binary."""
 
 from __future__ import annotations
@@ -287,11 +288,24 @@ async def test_the_records_go_last_so_a_retry_finds_the_items_left(tmp_path: Pat
     flaky = _FailsOnce(ch, "loom.address_aliases")
     with pytest.raises(ConnectionError):
         await _retract(flaky)
-    records = await derivation_records(ORG, "pub", [D, E], ch=ch)
-    assert {r.state for r in records.values()} == {"current", "pending"}
+    # each record reads pending over its tombstoned links, so a sync derives it again
+    records = await _newest(
+        ch,
+        "item_derivations",
+        "org, namespace, source_uri",
+        "org, namespace, source_uri, toString(state) AS state, actor",
+    )
+    states = {
+        (r["org"], r["namespace"], r["source_uri"]): (r["state"], r["actor"]) for r in records
+    }
+    assert states[(ORG, "pub", D)] == ("pending", REMOVER)
+    assert states[(ORG, "pub", E)] == ("pending", "human:ana")  # pending before: left as it was
+    assert {r.removed for r in (await live_owned(ORG, "pub", [D], ch=ch))[D].values()} == {0, 1}
     await _retract(flaky)
     assert flaky.ran == [
+        "loom.item_derivations",
         "loom.item_links",
+        "loom.item_derivations",
         "loom.item_links",
         "loom.address_aliases",
         "loom.item_derivations",

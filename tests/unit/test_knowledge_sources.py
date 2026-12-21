@@ -999,7 +999,7 @@ def test_remove_fails_closed_when_its_links_are_not_retracted(
     fake: _Store, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A store failure while the source's links are retracted answers a retryable 503
-    and removes nothing: the registry row stays active."""
+    and leaves the source: the registry row stays active."""
     from server.core.errors import BackendUnavailableError
 
     async def down(src: Any) -> int:
@@ -1013,7 +1013,7 @@ def test_remove_fails_closed_when_its_links_are_not_retracted(
     with pytest.raises(BackendUnavailableError) as refused:
         asyncio.run(app.handle_knowledge_source_remove(body))
     assert refused.value.extra.get("retry_after_s") == 5
-    assert "nothing was removed" in str(refused.value)
+    assert "the source was not removed" in str(refused.value)
     assert fake.rows[(ORG, NS, "design-decks")].active is True
 
 

@@ -512,23 +512,28 @@ statements leaves its records `pending`, so the next write states the item's who
 again; a reader in between sees more links than the item states, never fewer.
 
 A source's removal retracts what the source's items own before the removal is recorded
-(`retract_source`), in three `INSERT … SELECT` statements over the items whose
-derivation record the source wrote and that is `pending` or `current`: a tombstone for
-each live link of the source classes, then for each alias, then the records, marked
-`retracted` last. A failed statement leaves the records as they were, so the retry
-selects the same items, and a removal that already ran writes no row. When it fails,
-the removal is refused (`BACKEND_UNAVAILABLE`, 503, retryable) and nothing is removed. A
-second pass after the removal tombstones what a write racing it stored. A declarer's
-links survive the removal; only their item's deletion removes them. A moved item's live
-links and aliases are written again under its new address at new versions with their
-`asserted_at` kept, before the old address's tombstone retracts them (`carry_on_move`);
-a failed carry is logged and the move stands.
+(`retract_source`), in four `INSERT … SELECT` statements over the items whose
+derivation record the source wrote and that is `pending` or `current`: the records
+marked `pending`, a tombstone for each live link of the source classes, then for each
+alias, then the records, marked `retracted` last. A failed statement leaves the records
+`pending`, so the retry selects the same items, a sync of the source derives them again
+while it stays, and a removal that already ran writes no row. These statements and a
+deletion's reads of the rows it tombstones are decision statements: they run with the
+query condition cache off. When a statement fails, the removal is refused
+(`BACKEND_UNAVAILABLE`, 503, retryable) and the source stays. A second pass after the
+removal tombstones what a write racing it stored. A declarer's links survive the
+removal; only their item's deletion removes them. A moved item's live links and aliases
+are written again under its new address at new versions with their `asserted_at` kept,
+before the old address's tombstone retracts them (`carry_on_move`); a failed carry is
+logged and the move stands.
 
 A sync turn reads the derivation records of the stored copies it compares. A copy whose
 record is missing, not `current`, or at another revision is behind: when it is unchanged
 upstream, the turn derives it again from its stored text once its listing ends
-(`catch_up`), 100 copies at a time under their claims, with no fetch. A wave whose claims
-are busy, and every copy past the pass's bound, waits for the next pass.
+(`catch_up`), 100 copies at a time under their claims, with no fetch. The catch-up runs
+after the turn's revalidation pass, on what the pass's bound leaves, so it never takes
+the bound from the source's freshness. A wave whose claims are busy, and every copy past
+the pass's bound, waits for the next pass.
 
 Every write counts the rows it stored and tombstoned, the links refused as invalid
 (an attribute, an address or the validity), refused by the registry by reason, and cut
@@ -599,6 +604,13 @@ they read the fleet again (`may_hold_rows`), and a replica whose answer lags the
 opening never leaves live a row another replica wrote. A build that has only migration
 317 reads no row and writes none; the census, the erasure steps and the purge already
 cover the tables, so a row a later build writes is erased by this one.
+
+A rollback below migration 318 after rows were written leaves a gap. While any live
+replica is behind, `may_hold_rows` reads closed, so a deletion, a source's removal or a
+move retracts nothing, and the earlier build retracts nothing either. The rows those
+owners held stay live after the roll-forward: a removed source's records still read
+`current`, and nothing revisits a deleted address. A later write of the address replaces
+the set its writer owns, and a privacy purge of the address removes every row it owns.
 
 ## Source entry points
 

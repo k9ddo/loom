@@ -308,10 +308,11 @@ worker starts at most 8.
 Some kinds list or feed changes in a way that cannot report a deletion, a move, or an edit
 to a child record that leaves the parent's revision alone. Such a kind registers a
 revalidator (`server/knowledge/app/revalidation.py`), and each turn of one of its sources
-ends with a revalidation pass: the turn's last phase, inside the turn's sync gate and on
-the turn's [upstream budget](upstream-budgets.md). The pass runs only after a turn that
-ended `ok`, while the pass's document and time bounds are not reached. A mirrored source
-runs none.
+ends with a revalidation pass: the turn's last phase that reads the upstream, inside the
+turn's sync gate and on the turn's [upstream budget](upstream-budgets.md); only the
+[links catch-up](links.md#writing-links), which fetches nothing, runs after it. The pass
+runs only after a turn that ended `ok`, while the pass's document and time bounds are
+not reached. A mirrored source runs none.
 
 - **What it hands over.** The pass reads the source's copies in address order from where
   the last pass stopped, 500 addresses a read and at most 40 reads a pass, so a source

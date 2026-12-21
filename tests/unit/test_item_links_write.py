@@ -51,7 +51,7 @@ from server.knowledge.domain.item_links import (
     Writer,
     owns,
 )
-from server.knowledge.domain.sources import SYNC_WORKER_ACTOR, KnowledgeSource
+from server.knowledge.domain.sources import MIRRORED_ACCESS, SYNC_WORKER_ACTOR, KnowledgeSource
 from server.knowledge.store import item_links as store
 from server.knowledge.store.documents import DocumentRow
 from server.knowledge.store.item_links import DerivationRecord
@@ -177,9 +177,9 @@ class Store:
         now_ns: int,
         **_: Any,
     ) -> int:
-        """The three statements as the store runs them (their SQL is checked on
-        clickhouse-local in test_item_links_store_sql.py); one writing no row is not
-        recorded."""
+        """The four statements as the store runs them, each reading what the ones before
+        it left (their SQL is checked on clickhouse-local in
+        test_item_links_store_sql.py); one writing no row is not recorded."""
         owners = {
             r["source_uri"]
             for r in self.newest_records().values()
@@ -194,11 +194,21 @@ class Store:
             passed = max(r["version"] + 1, now_ns)
             return {**r, "removed": 1, "removed_at": NOW, "actor": actor, "version": passed}
 
+        def records(state: str, *, of: tuple[str, ...]) -> list[dict[str, Any]]:
+            return [
+                {**r, "state": state, "actor": actor, "version": max(r["version"] + 1, now_ns)}
+                for r in self.newest_records().values()
+                if (r["org"], r["namespace"]) == (org, namespace)
+                and r["source_uri"] in owners
+                and r["state"] in of
+            ]
+
         statements = (
+            ("records", self.records, lambda: records("pending", of=("current",))),
             (
                 "links",
                 self.links,
-                [
+                lambda: [
                     gone(r)
                     for r in self.newest_links().values()
                     if held(r) and not r["removed"] and owns(r["asserter"], tuple(prefixes))
@@ -207,26 +217,15 @@ class Store:
             (
                 "aliases",
                 self.aliases,
-                [gone(r) for r in self.newest_aliases().values() if held(r) and not r["removed"]],
-            ),
-            (
-                "records",
-                self.records,
-                [
-                    {
-                        **r,
-                        "state": "retracted",
-                        "actor": actor,
-                        "version": max(r["version"] + 1, now_ns),
-                    }
-                    for r in self.newest_records().values()
-                    if (r["org"], r["namespace"]) == (org, namespace) and r["source_uri"] in owners
+                lambda: [
+                    gone(r) for r in self.newest_aliases().values() if held(r) and not r["removed"]
                 ],
             ),
+            ("records", self.records, lambda: records("retracted", of=("pending", "current"))),
         )
         written = 0
-        for table, into, rows in statements:
-            if rows:
+        for table, into, rows_of in statements:
+            if rows := rows_of():
                 self._insert(table, into, rows)
                 written += len(rows)
         return written
@@ -866,39 +865,88 @@ async def test_pushed_documents_are_not_derived(
     assert called == []
 
 
-async def test_mirrored_copy_derives_under_its_registration(
-    links: Store, contributing: None, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    asked: list[tuple[str, ...]] = []
+MIRRORED = f"kb://docs/m.md#{SID}"
+MIRROR_SOURCE = KnowledgeSource(
+    org=ORG,
+    namespace="team",
+    name="drive",
+    kind="gdrive",
+    source_id=SID,
+    access=MIRRORED_ACCESS,
+    mirror="acl-1",
+)
+
+
+@pytest.fixture
+def mirrored(links: Store, contributing: None, monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """The mirror `acl-1` of `team`, whose one active registration is `drive`; the reads
+    of registrations, registries and registry rows asked, in order."""
+    asked: list[str] = []
 
     async def owners(org: str, namespaces: Sequence[str], **_: Any) -> dict[str, str]:
         return {"acl-1": "team"}
 
     async def registered(org: str, namespaces: list[str], **_: Any) -> list[dict[str, Any]]:
-        asked.append(tuple(namespaces))
+        asked.extend(f"registrations:{ns}" for ns in namespaces)
         return [{"namespace": "team", "name": "drive", "source_id": SID}]
 
     async def registry(org: str, namespace: str) -> Any:
-        asked.append((namespace,))
+        asked.append(f"registry:{namespace}")
         return world()
+
+    async def registry_row(org: str, namespace: str, name: str, **_: Any) -> Any:
+        asked.append(f"source:{namespace}/{name}")
+        return object()
 
     monkeypatch.setattr(item_links_write.legal_holds, "mirror_owners", owners)
     monkeypatch.setattr(item_links_write.source_access, "active_sources", registered)
     monkeypatch.setattr(item_links_write, "load_relations", registry)
-    uri = f"kb://docs/m.md#{SID}"
-    other = f"kb://docs/n.md#{'1' * 8}-1111-4111-8111-{'1' * 12}"
+    monkeypatch.setattr(item_links_write.sources_store, "get_source", registry_row)
+    return asked
+
+
+def copy_of(uri: str, sid: str, name: str, **kw: Any) -> DocumentRow:
+    """A mirrored copy as a sync writes it: its source's name tag beside its id tag."""
+    return doc(
+        uri,
+        namespace="acl-1",
+        tags=["source-kind:design_doc", f"source:{name}", f"source-id:{sid}"],
+        **kw,
+    )
+
+
+async def test_mirrored_copy_derives_under_its_registration(
+    links: Store, mirrored: list[str]
+) -> None:
+    unregistered = f"{'1' * 8}-1111-4111-8111-{'1' * 12}"
+    other = f"kb://docs/n.md#{unregistered}"
     rows = [
-        doc(uri, namespace="acl-1", tags=[f"source-id:{SID}"], refs=["kb://docs/b.md"]),
-        doc(other, namespace="acl-1", tags=[f"source-id:{'1' * 8}-1111-4111-8111-{'1' * 12}"]),
+        copy_of(MIRRORED, SID, "drive", refs=["kb://docs/b.md"]),
+        copy_of(other, unregistered, "gone"),
     ]
     await on_wave([stored(r) for r in rows])
-    assert asked == [("team",), ("team",)]
-    assert links.record(uri, "acl-1")["source_name"] == SID
-    assert list(links.live(uri, "acl-1")) == [("field:refs", "references", "kb://docs/b.md")]
+    # keyed by the registration, its links checked against its namespace's registry, and
+    # its registry row read there after the wave
+    assert mirrored == ["registrations:team", "registry:team", "source:team/drive"]
+    assert links.record(MIRRORED, "acl-1")["source_name"] == SID
+    assert list(links.live(MIRRORED, "acl-1")) == [("field:refs", "references", "kb://docs/b.md")]
     # the lookup alias keeps the stored address, suffix and all
-    assert links.live_alias_reasons(uri, "acl-1") == {"kb://docs/m.md": "lookup_form"}
+    assert links.live_alias_reasons(MIRRORED, "acl-1") == {"kb://docs/m.md": "lookup_form"}
     # a copy no active registration holds is left out
     assert links.record(other, "acl-1") is None
+
+
+async def test_removing_a_mirrored_source_retracts_its_copies(
+    links: Store, mirrored: list[str]
+) -> None:
+    await on_wave([stored(copy_of(MIRRORED, SID, "drive", refs=["kb://docs/b.md"]))])
+    # the record marked pending, then a link, an alias, and the record retracted
+    assert await retract_source(MIRROR_SOURCE) == 4
+    assert (links.live(MIRRORED, "acl-1"), links.live_alias_reasons(MIRRORED, "acl-1")) == (
+        {},
+        {},
+    )
+    assert links.record(MIRRORED, "acl-1")["state"] == "retracted"
 
 
 # ---- the alias-only route ----
@@ -1021,8 +1069,8 @@ async def test_retract_source_tombstones_the_source_items_once(
     links.fail["aliases"] = 1
     with pytest.raises(ConnectionError):
         await retract_source(_source())
-    # the records still read current, so the retry selects the same items
-    assert {links.record(r.source_uri)["state"] for r in rows} == {"current"}
+    # the records read pending, so the retry selects the same items
+    assert {links.record(r.source_uri)["state"] for r in rows} == {"pending"}
     mark = links.mark()
     assert await retract_source(_source()) == 4  # two aliases and two records
     assert links.since(mark) == ["aliases", "records"]
@@ -1036,6 +1084,25 @@ async def test_retract_source_tombstones_the_source_items_once(
     mark = links.mark()
     assert await retract_source(_source()) == 0
     assert links.since(mark) == []
+
+
+async def test_a_failed_removal_leaves_its_items_to_derive_again(
+    links: Store, contributing: None, heads: dict[str, DocumentRow]
+) -> None:
+    row = doc("kb://docs/d.md", refs=["kb://docs/x.md"])
+    await on_wave([stored(row)])
+    links.fail["aliases"] = 1
+    with pytest.raises(ConnectionError):
+        await retract_source(_source())
+    assert links.live(row.source_uri) == {}  # tombstoned before the alias statement failed
+    # the source stays active: its next sync marks the item behind and derives it again
+    copies = [{"source_uri": row.source_uri, "revision": "1"}]
+    await item_links_write.behind(_source(), copies)
+    assert copies[0].get("links_behind") == "1"
+    heads[row.source_uri] = row
+    assert await catch_up(_source(), [row.source_uri], lambda: False) == 1
+    assert list(links.live(row.source_uri)) == [("field:refs", "references", "kb://docs/x.md")]
+    assert links.record(row.source_uri)["state"] == "current"
 
 
 async def test_retract_source_keeps_explicit_links(links: Store, contributing: None) -> None:
@@ -1123,6 +1190,21 @@ async def test_catch_up_stops_once_the_pass_is_spent(
     heads.update({f"kb://docs/{n}.md": doc(f"kb://docs/{n}.md") for n in range(150)})
     spent = iter([False, True])
     assert await catch_up(_source(), list(heads), lambda: next(spent)) == 100
+
+
+async def test_a_failed_catch_up_defers_each_copy_once(
+    links: Store, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    deferred: list[int] = []
+
+    async def down(*_: Any, **__: Any) -> list[DocumentRow]:
+        raise ConnectionError("store unavailable")
+
+    monkeypatch.setattr(item_links_write, "record_links_deferred", deferred.append)
+    monkeypatch.setattr(item_links_write.documents_store, "get_many_by_uris", down)
+    uris = ["kb://docs/d.md", "kb://docs/d.md", "kb://docs/e.md"]
+    assert await catch_up(_source(), uris, lambda: False) == 0
+    assert deferred == [2]
 
 
 async def test_behind_marks_copies_whose_record_is_not_current(

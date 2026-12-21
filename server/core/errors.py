@@ -1612,8 +1612,8 @@ class BackendUnavailableError(LoomServerError):
     code for their directory. `retry_after_s` is the wait: 1 s, unless the router named
     one, the mirror read asks for half of `LOOM_CODE_BOOTSTRAP_MIRROR_RETRY_S` (at most
     60 s either way), a credit retraction's mutation check, a session-protection proof
-    that was not read or a source removal whose links could not be retracted (nothing was
-    removed) asks for 5 s, a brief save whose insert was not confirmed asks for
+    that was not read or a source removal whose links could not be retracted (the source
+    is not removed) asks for 5 s, a brief save whose insert was not confirmed asks for
     30 s, or a memory deletion met a write fence left to expire, when it is the seconds
     until that fence expires (1 to 60). A knowledge report or a correction answers it
     when the directory that names the token's person could not be read, or when its

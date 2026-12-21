@@ -17,7 +17,7 @@ from datetime import datetime
 from typing import Any, Final, Literal, NamedTuple
 
 from server.core import ch_params
-from server.core.ch import sequential_reads
+from server.core.ch import decision_reads, sequential_reads
 from server.core.datetimes import to_naive_utc
 from server.core.repo_base import _CHClient, _default_client
 from server.knowledge.domain.addresses import canonical, key
@@ -135,12 +135,17 @@ def link_row(
     asserted_at: datetime,
     version: int,
     removed_at: datetime | None = None,
+    ends: tuple[int, int] | None = None,
 ) -> dict[str, Any]:
-    """One version of `a` owned by `item`, a tombstone with `removed_at`. ValueError for
-    an end address that is not canonical."""
-    for address in (a.from_address, a.to_address):
-        if canonical(address) != address:
-            raise ValueError("address_not_canonical")
+    """One version of `a` owned by `item`, a tombstone with `removed_at`. `ends`: the
+    (from, to) keys a caller already took of the canonical addresses (`owned_key`);
+    without them each address is checked and keyed here, ValueError for one that is not
+    canonical."""
+    if ends is None:
+        for address in (a.from_address, a.to_address):
+            if canonical(address) != address:
+                raise ValueError("address_not_canonical")
+        ends = (key(item.org, a.from_address), key(item.org, a.to_address))
     return {
         "org": item.org,
         "namespace": item.namespace,
@@ -149,8 +154,8 @@ def link_row(
         "relation": a.relation,
         "from_address": a.from_address,
         "to_address": a.to_address,
-        "from_key": key(item.org, a.from_address),
-        "to_key": key(item.org, a.to_address),
+        "from_key": ends[0],
+        "to_key": ends[1],
         "basis": str(a.basis),
         "authority": str(a.authority),
         "authority_rule": a.authority_rule,
@@ -403,13 +408,21 @@ async def derivation_records(
 
 
 # The items a removal of a source retracts: those whose record the source wrote and that
-# are not retracted yet. The record statement runs last, so a retry after a failure
-# selects the items left.
-_SOURCE_RECORDS: Final = (
+# are not retracted yet. Their records are marked `pending` first and `retracted` last,
+# so a retry after a failure selects the items left, and a source a failed removal left
+# active derives them again (`item_links_write.behind`).
+_OF_SOURCE: Final = (
     f"FROM {DERIVATION_TABLE} FINAL WHERE org = {{org:String}} AND namespace = {{ns:String}} "
-    "AND source_name = {src:String} AND state IN ('pending', 'current')"
+    "AND source_name = {src:String}"
 )
+_SOURCE_RECORDS: Final = f"{_OF_SOURCE} AND state IN ('pending', 'current')"
 _SOURCE_OWNERS: Final = f"SELECT source_uri {_SOURCE_RECORDS}"
+# A record already pending stays as it is; the filter is the inner query's, since beside
+# the REPLACE `state` would be the replacement's.
+_PENDING_RECORDS: Final = f"""INSERT INTO {DERIVATION_TABLE}
+SELECT * REPLACE ('pending' AS state, {{actor:String}} AS actor,
+                  greatest(version + 1, {{now_ns:UInt64}}) AS version)
+FROM (SELECT * {_OF_SOURCE} AND state = 'current')"""
 # Each tombstone copies the newest version of a live row and passes its version; the
 # filter reads that version in its own query, since beside the REPLACE `removed` would
 # be the replacement's.
@@ -459,11 +472,13 @@ async def retract_source_rows(
     ch: _CHClient | None = None,
 ) -> int:
     """Tombstone the live links of `prefixes` and every alias owned by the items whose
-    pending or current record `source_name` wrote, then mark those records `retracted`,
-    in three statements, the records last: a failure leaves the records as they were,
-    so a retry selects the same items, and a call after a whole one writes no row. Each
-    tombstone keeps its owner's identity columns, so it goes with the owner's user, and
-    takes `actor`. The rows written, the views' copies included."""
+    pending or current record `source_name` wrote, in four statements: their records
+    marked `pending`, the link tombstones, the alias tombstones, then the records marked
+    `retracted`. A failure leaves the records `pending`, so a retry selects the same
+    items and a sync of a source still active derives them again; a call after a whole
+    one writes no row. Each tombstone keeps its owner's identity columns, so it goes with
+    the owner's user, and takes `actor`. Decision statements: they choose what a removal
+    retracts. The rows written, the views' copies included."""
     client = ch or _default_client()
     params = {
         "org": org,
@@ -474,6 +489,7 @@ async def retract_source_rows(
         "now_ns": now_ns,
     }
     written = 0
-    for sql in (_RETRACT_LINKS, _RETRACT_ALIASES, _RETRACT_RECORDS):
-        written += await client.execute(sql, params)
+    with decision_reads():
+        for sql in (_PENDING_RECORDS, _RETRACT_LINKS, _RETRACT_ALIASES, _RETRACT_RECORDS):
+            written += await client.execute(sql, params)
     return written

@@ -14,7 +14,7 @@ from typing import Any
 
 import pytest
 
-from server.knowledge.app import item_links_write, source_sync, writes
+from server.knowledge.app import item_links_write, revalidation, source_sync, writes
 from server.knowledge.app.document_effects import WriteContext
 from server.knowledge.domain.item_links import (
     Authority,
@@ -241,6 +241,28 @@ def test_the_catch_up_waits_once_the_pass_is_spent(
     asyncio.run(source_sync.run_sync(full=True))
     assert stored["caught_up"] == []
     assert _detail(world)["status"] == "ok"
+
+
+def test_the_catch_up_runs_after_the_revalidation_pass(
+    world: _World, stored: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Derived records take only what the pass bound leaves: the revalidation pass, which
+    finds upstream deletions, moves and child edits, runs first."""
+    ran: list[str] = []
+    real = item_links_write.catch_up
+
+    async def phase(*_: Any, **__: Any) -> None:
+        ran.append("revalidation")
+
+    async def catch_up(src: Any, uris: Sequence[str], exhausted: Callable[[], bool]) -> int:
+        ran.append("catch_up")
+        return await real(src, uris, exhausted)
+
+    monkeypatch.setattr(revalidation, "run_phase", phase)
+    monkeypatch.setattr(item_links_write, "catch_up", catch_up)
+    asyncio.run(source_sync.run_sync(full=True))
+    assert ran == ["revalidation", "catch_up"]
+    assert stored["caught_up"] == [[URI]]
 
 
 def test_a_failed_records_read_marks_nothing_and_the_turn_goes_on(

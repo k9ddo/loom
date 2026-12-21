@@ -407,11 +407,18 @@ class AliasAssertion:
 
 @dataclass(frozen=True, slots=True)
 class LinkWrite:
-    """A new version of one wanted link, at a version past the live row it replaces."""
+    """A new version of one wanted link under its owned key, at a version past the live
+    row it replaces."""
 
+    key: OwnedKey
     assertion: LinkAssertion
     asserted_at: datetime
     version: int
+
+    @property
+    def ends(self) -> tuple[int, int]:
+        """The keys of its (from, to) addresses."""
+        return self.key[3], self.key[2]
 
 
 @dataclass(frozen=True, slots=True)
@@ -503,9 +510,8 @@ def _tombstone(row: LiveRow, *, actor: str, now: datetime, now_ns: int) -> LiveR
 
 def diff(
     live: Mapping[OwnedKey, LiveRow],
-    wanted: Sequence[LinkAssertion],
+    wanted: Mapping[OwnedKey, LinkAssertion],
     *,
-    org: str,
     writer: Writer,
     asserters: AsserterClass,
     retired: frozenset[str],
@@ -513,29 +519,26 @@ def diff(
     now: datetime,
     now_ns: int,
 ) -> LinkDiff:
-    """Replace the live links of `asserters` with `wanted` (each of `asserters`, deduped
-    by key). A key not live, or live as a tombstone, is inserted at `now`; a live key
-    whose payload differs is rewritten, keeping its `asserted_at`; an equal one writes
-    nothing; a live key not wanted is tombstoned, unless its relation is `retired`: only a
-    retraction removes those. Every version over a key read is past it (`passing`).
-    `rewrite` (the owner's record is pending: its last write may have stopped between
-    statements) rewrites every wanted key and sends every owned tombstone read again, so
-    the end rows a failed view block lost are written."""
+    """Replace the live links of `asserters` with `wanted` (each of `asserters`, by its
+    owned key, `owned_key`). A key not live, or live as a tombstone, is inserted at
+    `now`; a live key whose payload differs is rewritten, keeping its `asserted_at`; an
+    equal one writes nothing; a live key not wanted is tombstoned, unless its relation is
+    `retired`: only a retraction removes those. Every version over a key read is past it
+    (`passing`). `rewrite` (the owner's record is pending: its last write may have
+    stopped between statements) rewrites every wanted key and sends every owned tombstone
+    read again, so the end rows a failed view block lost are written."""
     inserts: list[LinkWrite] = []
-    wanted_keys: set[OwnedKey] = set()
-    for a in wanted:
-        k = owned_key(a, org)
-        wanted_keys.add(k)
+    for k, a in wanted.items():
         row = live.get(k)
         if row is None:
-            inserts.append(LinkWrite(a, now, now_ns))
+            inserts.append(LinkWrite(k, a, now, now_ns))
         elif row.removed:
-            inserts.append(LinkWrite(a, now, passing(now_ns, row.version)))
+            inserts.append(LinkWrite(k, a, now, passing(now_ns, row.version)))
         elif rewrite or _live_link_payload(row) != _link_payload(a, writer):
-            inserts.append(LinkWrite(a, row.asserted_at, passing(now_ns, row.version)))
+            inserts.append(LinkWrite(k, a, row.asserted_at, passing(now_ns, row.version)))
     tombstones: list[LiveRow] = []
     for k, row in live.items():
-        if k in wanted_keys or not owns(row.asserter, asserters):
+        if k in wanted or not owns(row.asserter, asserters):
             continue
         if row.removed:
             if rewrite:
@@ -606,11 +609,14 @@ def _alias_tombstone(row: LiveAlias, *, actor: str, now: datetime, now_ns: int) 
     )
 
 
-def cap(wanted: Sequence[LinkAssertion], limit: int) -> tuple[list[LinkAssertion], int]:
+def cap(
+    wanted: Mapping[OwnedKey, LinkAssertion], limit: int
+) -> tuple[dict[OwnedKey, LinkAssertion], int]:
     """At most `limit` of `wanted`: the strong links before the leads, each in the order
     given (the contributors' order), and how many were cut."""
-    ranked = sorted(wanted, key=lambda a: a.authority != Authority.STRONG)
-    return ranked[: max(0, limit)], max(0, len(ranked) - max(0, limit))
+    ranked = sorted(wanted.items(), key=lambda ka: ka[1].authority != Authority.STRONG)
+    room = max(0, limit)
+    return dict(ranked[:room]), max(0, len(ranked) - room)
 
 
 def _row_bytes(row: Mapping[str, Any]) -> int:

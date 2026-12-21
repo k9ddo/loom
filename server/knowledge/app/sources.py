@@ -3168,13 +3168,16 @@ async def handle_knowledge_source_remove(
 
 async def _retract_links(src: KnowledgeSource) -> None:
     """Before anything of a removal is written: the links and aliases the source's items
-    own, tombstoned. A failure answers 503 and leaves the source as it was."""
+    own, tombstoned. A failure answers 503 and leaves the source active; the items whose
+    links it reached read `pending`, so the retry, or the source's next sync, finishes
+    them."""
     try:
         await item_links_write.retract_source(src)
-    except Exception as e:  # any store failure refuses the removal: nothing was removed yet
+    except Exception as e:  # any store failure refuses the removal: the source stays active
         log.warning("links of a removed source in %s not retracted: %s", src.org, type(e).__name__)
         raise BackendUnavailableError(
-            "the source's links could not be retracted; nothing was removed. Retry the call.",
+            "the source's links could not be retracted, so the source was not removed. "
+            "Retry the call.",
             retry_after_s=5,
         ) from e
 

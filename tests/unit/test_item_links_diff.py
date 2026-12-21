@@ -84,6 +84,11 @@ def table(*rows: LiveRow) -> dict[OwnedKey, LiveRow]:
     return {r.key: r for r in rows}
 
 
+def keyed(wanted: Sequence[LinkAssertion]) -> dict[OwnedKey, LinkAssertion]:
+    """`wanted` by owned key, as the write path checks it."""
+    return {owned_key(a, ORG): a for a in wanted}
+
+
 def run(
     rows: dict[OwnedKey, LiveRow],
     wanted: Sequence[LinkAssertion],
@@ -94,8 +99,7 @@ def run(
 ):
     return diff(
         rows,
-        wanted,
-        org=ORG,
+        keyed(wanted),
         writer=WRITER,
         asserters=asserters,
         retired=retired,
@@ -129,14 +133,14 @@ def test_changed_attribute_rewrites_and_keeps_asserted_at() -> None:
     d = run(table(live(A), live(B)), [changed, B])
     [w] = d.inserts
     assert (w.assertion, w.asserted_at, w.version) == (changed, EARLIER, NOW_NS)
+    assert (w.key, w.ends) == (live(A).key, (live(A).from_key, live(A).to_key))
     assert d.tombstones == ()
 
 
 def test_a_new_writer_identity_rewrites_the_row() -> None:
     d = diff(
         table(live(A)),
-        [A],
-        org=ORG,
+        keyed([A]),
         writer=Writer(actor="person:bo", source_class="user"),
         asserters="field:",
         retired=frozenset(),
@@ -193,14 +197,16 @@ def test_cap_keeps_strong_first_then_rule_order() -> None:
         for n in range(2_100)
     ]
     strong = [a for a in wanted if a.authority == Authority.STRONG]
-    kept, capped = cap(wanted, 2_000)
+    capped_keys, capped = cap(keyed(wanted), 2_000)
+    kept = list(capped_keys.values())
     assert (len(kept), capped) == (2_000, 100)
+    assert all(k == owned_key(a, ORG) for k, a in capped_keys.items())
     assert kept[: len(strong)] == strong
     assert (
         kept[len(strong) :]
         == [a for a in wanted if a.authority == Authority.LEAD][: 2_000 - len(strong)]
     )
-    assert cap(wanted, 0) == ([], 2_100)
+    assert cap(keyed(wanted), 0) == ({}, 2_100)
 
 
 def alias(address: str, reason: AliasReason, *, version: int = 100, removed: int = 0) -> LiveAlias:
