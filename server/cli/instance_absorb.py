@@ -784,6 +784,17 @@ class _PgSide:
         got: tuple[list[str], list[str]] = self._run(both)
         return got
 
+    def seal_marks(self) -> tuple[bool, bool]:
+        """Whether a boot sealed the memory rows stored plain (`content_seal.MARKED`), on the
+        source's Postgres and on this deployment's."""
+        from server.memory.app.content_seal import MARKED
+
+        async def both(there: Any, here: Any) -> tuple[bool, bool]:
+            return bool(await there.fetchval(MARKED)), bool(await here.fetchval(MARKED))
+
+        got: tuple[bool, bool] = self._run(both)
+        return got
+
     def serving(self) -> list[str]:
         """The source's processes beating in its Postgres, where under the Postgres
         authority they beat (`move_pg.live_processes`)."""
@@ -1046,7 +1057,9 @@ def _check_versions(
 def _check_mode_steps(side: _PgSide | None) -> None:
     """Under the Postgres authority, refuse while a one-time step of the first Postgres-mode
     boot is open on either side: the copy carries the source's Postgres rows as its steps
-    left them (a record head half built, say), and this deployment ran its own steps once."""
+    left them (a record head half built, say), and this deployment ran its own steps once.
+    Refuse too while the source's plain memory rows wait for the seal a boot runs once and
+    this deployment's boot already ran it: copied plain, they would stay plain here."""
     if side is None:
         return
     there, here = side.open_steps()
@@ -1059,6 +1072,13 @@ def _check_mode_steps(side: _PgSide | None) -> None:
         raise AbsorbRefused(
             f"the source's Postgres-mode step {there[0]} has not passed: run this build's "
             "`loom migrate` on the source, or start a server on it and wait until it serves"
+        )
+    there_sealed, here_sealed = side.seal_marks()
+    if here_sealed and not there_sealed:
+        raise AbsorbRefused(
+            "the source's Postgres holds memory rows stored plain, which a boot of this build "
+            "seals once and `loom migrate` does not: start a server on the source and wait "
+            "until it serves"
         )
 
 

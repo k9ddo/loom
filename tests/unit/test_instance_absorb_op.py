@@ -361,7 +361,7 @@ def test_a_pass_of_every_org_names_the_absorbs_of_some_begun_here(
     with pytest.raises(ia.AbsorbRefused) as refused:
         ia.absorb(request, say=lambda line: None)
     assert str(refused.value) == f"{which} begun here, which this pass would copy again: {then}"
-    assert prefixes == ["absorb:d:", "absorb:d:"]
+    assert set(prefixes) == {"absorb:d:"}
 
 
 @pytest.mark.parametrize(

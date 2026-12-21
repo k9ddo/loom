@@ -18,8 +18,7 @@ rows of the orgs here with no such row refuses: no absorb copy wrote them. This
 deployment's own workers write the orgs' vector state from the chunks the ClickHouse
 passes landed, before the copy and after it (`WORKER_STATE`): the copy writes the source's
 rows over theirs, and the finding of rows here does not read them. The triggers stay on:
-the task counts are derived from the copied tasks, and the revision metadata trigger
-derives what the source's derived.
+the task counts are derived from the copied tasks.
 
 A source that still owes its ClickHouse a revision, a document, an audit row, a task
 event or a record write refuses the copy (`OWED`): the row it would send names the

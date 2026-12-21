@@ -502,9 +502,12 @@ instead of replacing:
   authority it also refuses while a one-time step of the first Postgres-mode boot has not
   passed on either side (`_check_mode_steps`, the steps `loom`'s commands refuse on): the
   copy carries the source's Postgres rows as those steps left them, and no step runs again
-  over the copied rows. The Postgres copy
-  carries the org's retention row (`org_retention`) with its other settings, and its own
-  SCIM tokens (`org_scim_tokens`, hashes, revoked ones too) with its sign-in connection.
+  over the copied rows. It refuses too while the source's Postgres holds memory rows
+  stored plain and this deployment's boot already sealed its own (`content_seal.MARKED`
+  on each side): the seal runs once, at a boot, so the copied rows would stay plain here.
+  The Postgres copy carries the org's retention row (`org_retention`) with its other
+  settings, and its own SCIM tokens (`org_scim_tokens`, hashes, revoked ones too) with its
+  sign-in connection.
 - **Token revocations** (`server/cli/absorb_revocations.py`). `loom.revoked_tokens` has no
   org column, so the absorb reads which org a key names as the source's own listing does
   (an end user's `<org>/user:<id>` under its own key, an operator cutoff's or SCIM's, an
