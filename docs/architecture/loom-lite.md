@@ -155,12 +155,15 @@ can stop both when it receives Ctrl-C.
     every start would ask again. Nor is a start with `--stop-on-stdin-close`, whose
     standard input is its caller's stop request, even on a terminal.
   - **The environment's LLM.** A `LOOM_LLM_PROVIDER` or `LOOM_LLM_MODEL` the environment
-    sets to another LLM wins over `loom.env`, also when its name is spelled in another
-    letter case: the server loads its settings before it copies `loom.env` into its
-    environment. With the variable, the start names the variable to unset, then the
-    option to start with, or, with `LOOM_ENV_FILE` naming another file or empty, that
-    setting. The option refuses (exit 2) ahead of the `LOOM_ENV_FILE` refusal below,
-    since the preset's lines in any file would lose to it.
+    sets wins over `loom.env`, also when its name is spelled in another letter case: the
+    server loads its settings before it copies `loom.env` into its environment. Lite
+    resolves the two over the preset's lines as the server does. A model alone runs on
+    the preset's `local` provider, so the option writes the preset and names the model's
+    variable; a provider other than `local`, or an empty one, refuses. With the
+    variable, the start names the variables to unset, then the option to start with,
+    or, with `LOOM_ENV_FILE` naming another file or empty, that setting. The option
+    refuses (exit 2) ahead of the `LOOM_ENV_FILE` refusal below, since the preset's
+    lines in any file would lose to it.
   - **Another settings file.** Lite edits only the directory's own file. With
     `LOOM_ENV_FILE` naming another file, or empty, a write the option or the variable
     asks for refuses and prints the lines. The option refuses whatever that file or
@@ -367,7 +370,7 @@ application holds and in a session of its own:
 - `local_llm="ollama"` runs Lite with `--local-llm ollama`, so the preset applies to
   that Lite alone, over a provider key in the environment. `loom.lite.start` sets
   `LOOM_LOCAL_MODELS` instead, which keeps a kept directory's edits; a new directory
-  has none to keep. While the environment sets `LOOM_ENV_FILE` or names another LLM,
+  has none to keep. While the environment sets `LOOM_ENV_FILE` or another provider,
   Lite exits with 2, and `ephemeral()` raises `RuntimeError` with Lite's output.
 - `uvx` runs the Lite of the SDK's release, and the newest published Lite for a
   candidate SDK. A Lite older than these flags, whether `uvx` ran it or

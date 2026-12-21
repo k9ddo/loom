@@ -582,11 +582,13 @@ note is left out. Where the preset cannot apply:
   `loom.lite.ephemeral()` raise `RuntimeError`). Once they are set, start Lite without
   the option. Where the variable would not write, its note names `LOOM_ENV_FILE` and
   the start goes on.
-- A `LOOM_LLM_PROVIDER` or `LOOM_LLM_MODEL` that Lite's environment sets to another LLM
-  wins over `loom.env`: the option stops the start with exit 2
-  (`loom.lite.ephemeral()` raises `RuntimeError`), naming the variable to unset. The
-  variable writes nothing, and the start goes on with a note naming the variable to
-  unset.
+- A `LOOM_LLM_PROVIDER` that Lite's environment sets to a provider other than `local`,
+  or to an empty value, wins over `loom.env`: the option stops the start with exit 2
+  (`loom.lite.ephemeral()` raises `RuntimeError`), naming the variable to unset, and a
+  `LOOM_LLM_MODEL` set beside it. The variable writes nothing, and the start goes on
+  with a note naming them. A `LOOM_LLM_MODEL` there without such a provider runs on the
+  preset's `local` provider: the option writes the preset and says that the variable
+  wins over `loom.env`.
 
 On an ephemeral start (`--ephemeral`), the option, or the variable with no LLM chosen,
 writes the preset into its new temporary directory: it applies to that run alone and is

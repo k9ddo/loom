@@ -701,14 +701,17 @@ def _reads_as_preset(key: str, value: str) -> bool:
 
 def _llm_shadowing() -> list[str]:
     """The spellings of LOOM_LLM_PROVIDER and LOOM_LLM_MODEL that Lite's environment, which
-    wins over every settings file, sets to a value the server resolves to another LLM
-    (`_reads_as_preset`), so the preset would not choose the server's LLM. Empty when
-    neither is set so."""
-    return [
-        found[0]
-        for key in ("LOOM_LLM_PROVIDER", "LOOM_LLM_MODEL")
-        if (found := _environ(key)) and not _reads_as_preset(key, found[1])
-    ]
+    wins over every settings file, sets, when over the preset's lines the server resolves
+    them to a provider other than the preset's `local`: the preset would not choose the
+    server's provider. Empty otherwise; a model the local provider runs in place of the
+    preset's is named by the write's warning (`_reads_as_preset`)."""
+    from server.core.llm_provider import resolve_llm_provider
+
+    found = [hit for key in ("LOOM_LLM_PROVIDER", "LOOM_LLM_MODEL") if (hit := _environ(key))]
+    pair = {**local_llm_preset.lite_preset(), **{name.upper(): value for name, value in found}}
+    if resolve_llm_provider(pair["LOOM_LLM_PROVIDER"], pair["LOOM_LLM_MODEL"]).provider == "local":
+        return []
+    return [name for name, _ in found]
 
 
 def _shadowed(names: list[str]) -> tuple[str, str]:
@@ -845,7 +848,7 @@ def _write_local_llm(data: Path, target: Path) -> bool | None:
 def _local_llm(args: argparse.Namespace, settings: Any, data: Path) -> bool | None:
     """Write the local-LLM preset into the directory's settings file: on `--local-llm
     ollama`, over any LLM the file or a provider key chooses, refused while Lite's
-    environment chooses another; on LOOM_LOCAL_MODELS=ollama (which the SDK's
+    environment chooses another provider; on LOOM_LOCAL_MODELS=ollama (which the SDK's
     `local_llm` sets at each start it makes) or the person's yes, only on the first
     start of a new directory with no LLM chosen, so a repeated start keeps the file's
     edits and the model it names. `off` never asks. Whether the file changed; None once

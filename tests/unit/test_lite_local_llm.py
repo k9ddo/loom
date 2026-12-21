@@ -632,12 +632,6 @@ def test_a_yaml_settings_file_choosing_the_llm_is_named_and_its_preset_lines_cou
             "local-LLM preset would not choose the LLM: unset it",
         ),
         (
-            {"LOOM_LLM_MODEL": "llama3.2:3b"},
-            "OPENAI_API_KEY=sk-mine\n",
-            "LOOM_LLM_MODEL in Lite's environment wins over every settings file, so the "
-            "local-LLM preset would not choose the LLM: unset it",
-        ),
-        (
             {"LOOM_LLM_PROVIDER": ""},
             "LOOM_LLM_PROVIDER=openai\n",
             "LOOM_LLM_PROVIDER in Lite's environment wins over every settings file, so the "
@@ -657,7 +651,7 @@ def test_a_yaml_settings_file_choosing_the_llm_is_named_and_its_preset_lines_cou
             marks=_POSIX_CASE,
         ),
     ],
-    ids=["provider", "model", "empty provider", "both", "lower case"],
+    ids=["provider", "empty provider", "both", "lower case"],
 )
 def test_the_flag_refuses_while_lites_environment_chooses_another_llm(
     monkeypatch: pytest.MonkeyPatch,
@@ -669,9 +663,9 @@ def test_the_flag_refuses_while_lites_environment_chooses_another_llm(
     said: str,
 ) -> None:
     """Fails when the option writes the preset under such a variable: the server would read
-    the shell's provider or model over loom.env's, and run neither LLM it names (an
-    Anthropic call for an Ollama model). An empty provider counts, as the server reads it,
-    and so does a name in another letter case."""
+    the shell's provider over loom.env's, and run neither LLM it names (an Anthropic call
+    for an Ollama model). An empty provider counts, as the server reads it, and so does a
+    name in another letter case."""
     data.mkdir()
     target = data / lite.SETTINGS_FILE
     if before is not None:
@@ -1467,6 +1461,7 @@ def test_a_server_whose_supervisor_is_gone_gets_the_preset_and_a_restart_note(
     ("shell", "named"),
     [
         ({"LOOM_LLM_REQUEST_TIMEOUT_S": "60"}, "LOOM_LLM_REQUEST_TIMEOUT_S"),
+        ({"LOOM_LLM_MODEL": "llama3.2:3b"}, "LOOM_LLM_MODEL"),
         ({"LOOM_ENTITY_EXTRACT_ENABLED": "true"}, "LOOM_ENTITY_EXTRACT_ENABLED"),
         pytest.param(
             {"loom_local_llm_base_url": "http://127.0.0.1:9/v1"},
@@ -1480,6 +1475,7 @@ def test_a_server_whose_supervisor_is_gone_gets_the_preset_and_a_restart_note(
     ],
     ids=[
         "another timeout",
+        "another model",
         "entity tagging on",
         "a lower-case base url",
         "a spelling of its provider",
@@ -1498,7 +1494,8 @@ def test_a_shell_variable_that_shadows_the_preset_is_named(
     """A preset key the shell sets is named, in the spelling found, when the server's
     settings read its value as another than the preset's: fails when the value is
     compared as text, which names a spelling of the preset's own value, or when the name
-    is matched in its case, which misses the lower-case base URL."""
+    is matched in its case, which misses the lower-case base URL. A model the local
+    provider runs in place of the preset's is written over, not refused."""
     started, _, code = _lite(monkeypatch, data, health=[None, _UP], env=shell, local_llm="ollama")
     assert code == 0 and len(started) == 2
     assert _settings_file(data) == LITE_PRESET
