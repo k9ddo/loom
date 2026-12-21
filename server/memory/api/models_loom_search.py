@@ -397,6 +397,6 @@ class SearchOutput(BaseModel):
     conversations: Annotated[dict[str, Any], CONTENT] = Field(default_factory=dict)
     # Catalogue cards whose name the query holds, then those whose line it means at the
     # catalogue similarity floor (`mcp_loom_search_catalog_min_similarity`) or above,
-    # each as its reader is shown it. Absent when the request's `sections` leave it out
-    # and on a later page.
+    # each as its reader is shown it. Absent when the request's `sections` leave it out,
+    # on a later page and at another time (`known_as_of`, `as_of`).
     catalog: CatalogSearchSection | None = None

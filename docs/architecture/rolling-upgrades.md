@@ -12929,7 +12929,9 @@ in ClickHouse as before.
      document and answers `found: false`, so a hit's `next` that N-1 serves finds
      nothing, and the caller reads the card with `knowledge.catalog`. N refuses a
      document write at a `catalog://` address (422); N-1 stores one, which N lists and
-     searches but answers on `knowledge.get` with the card. A rollback leaves
+     searches but answers on `knowledge.get` with the card, as it does a document any
+     earlier build stored there (`knowledge.list` with `uri_prefix` `catalog://` finds
+     them, and `knowledge.delete` removes them). A rollback leaves
      the table, which N-1 neither reads nor erases: a namespace N-1 erases keeps its
      lines until N serves again, when N's first governance pass turns each line whose
      card is gone into a tombstone.

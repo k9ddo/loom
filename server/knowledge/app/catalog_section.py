@@ -49,7 +49,7 @@ from server.core.hashing import sha256_text
 from server.core.read_envelope import LegCoverage, NextCall, fanout_leg
 from server.embedding import get_embedder
 from server.embedding.bound import bounded_embed
-from server.embedding.embedder import effective_embedding_dim
+from server.embedding.embedder import emitted_embedding_dim
 from server.knowledge.api.models_catalog import CatalogCard
 from server.knowledge.app import catalog
 from server.knowledge.app.search import RRF_K
@@ -115,6 +115,9 @@ class RankedCard:
 
     @property
     def key(self) -> str:
+        """The card's key in `rank`'s scores and its `prior`:
+        `<namespace>:<card_type>:<card_key>`. The namespace is part of it, since a search
+        over several namespaces can rank a card of the same type and key in each."""
         return f"{self.namespace}:{self.card_type}:{self.card_key}"
 
 
@@ -363,9 +366,9 @@ async def _refresh(org: str, namespace: str, stop_at: float) -> None:
     lines = (await catalog.index_lines(org, namespace))[:INDEX_LINES_MAX]
     want = {(line.card_type, line.card_key): line for line in lines}
     embedder = get_embedder()
-    # The width the model emits: the configured one may be stale, and a line stored at
-    # another width is embedded again.
-    model, dim = embedder.model_name, effective_embedding_dim()
+    # The width the model emits, probed once in a process that did not at boot: the
+    # configured one may be stale, and a line stored at another width is embedded again.
+    model, dim = embedder.model_name, await emitted_embedding_dim()
     have = await catalog_store.read_index(org, namespace)
     gone = [k for k, entry in have.items() if k not in want and not entry.removed]
     await catalog_store.write_index(

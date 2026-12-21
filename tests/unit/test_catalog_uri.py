@@ -144,6 +144,7 @@ async def test_an_address_the_reader_cannot_read_answers_as_a_missing_document(
 @pytest.mark.parametrize(
     "over",
     [
+        {"include_superseded": True},
         {"known_as_of": datetime(2026, 1, 1, tzinfo=UTC)},
         {"revision": 2},
         {"draft": "mine"},

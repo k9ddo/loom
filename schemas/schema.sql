@@ -3641,7 +3641,7 @@ CREATE TABLE IF NOT EXISTS loom.knowledge_catalog_index
     `line` String DEFAULT '',
     `line_sha256` String DEFAULT '',
     `model` LowCardinality(String) DEFAULT '',
-    `embedding` Array(Float32),
+    `embedding` Array(BFloat16) CODEC(NONE),
     `removed` Bool DEFAULT false,
     `written_at` DateTime64(3, 'UTC') DEFAULT now64(3),
     `version` UInt64 DEFAULT toUInt64(toUnixTimestamp64Nano(now64(9)))

@@ -16,9 +16,11 @@ import pytest
 
 from server.core import leases
 from server.core.datetimes import utc_now
+from server.embedding import embedder as embedder_mod
 from server.knowledge.app import catalog, catalog_section
 from server.knowledge.app.catalog import IndexLine
 from server.knowledge.store import catalog as catalog_store
+from server.settings import settings
 from tests.unit.ch_fake import RecordingCH
 from tests.unit.schema_ddl import column_names
 
@@ -78,10 +80,14 @@ class _IndexCH(RecordingCH):
 @dataclass
 class _Embedder:
     model_name: str = "fake-model"
-    dim: int = 3  # the configured width
-    emits: int = 3  # the width its vectors have, which the boot probe reads
+    emits: int = 3  # the width its vectors have, which the width probe reads
     calls: list[list[str]] = field(default_factory=list)
+    probes: int = 0
     fails: bool = False
+
+    async def embed(self, text: str) -> list[float]:
+        self.probes += 1
+        return [0.0] * self.emits
 
     async def embed_many(self, texts: list[str]) -> list[list[float]]:
         self.calls.append(list(texts))
@@ -129,7 +135,11 @@ def world(monkeypatch: pytest.MonkeyPatch) -> _World:
     monkeypatch.setattr(catalog_section.machines, "fleet_at_cached", fleet_at_cached)
     monkeypatch.setattr(catalog_section.leases, "cluster_lease", cluster_lease)
     monkeypatch.setattr(catalog_section, "get_embedder", lambda: w.embedder)
-    monkeypatch.setattr(catalog_section, "effective_embedding_dim", lambda: w.embedder.emits)
+    # A process that did not probe at boot, as the workers child, with the configured
+    # width the model emits until a case changes it.
+    monkeypatch.setattr(embedder_mod, "get_embedder", lambda: w.embedder)
+    monkeypatch.setattr(embedder_mod, "_probed_dim", None)
+    monkeypatch.setattr(settings, "embedding_dim", 3)
     return w
 
 
@@ -216,24 +226,30 @@ async def test_another_model_embeds_every_line_again(world: _World) -> None:
 async def test_a_model_emitting_another_width_than_configured_embeds_once(
     world: _World,
 ) -> None:
-    """Fails when a refresh compares the stored width with the configured one rather
-    than the width the model emits: every refresh would embed every line again."""
-    world.embedder.dim, world.embedder.emits = 3, 4
+    """Fails when a refresh in a process that did not probe at boot compares the
+    stored width with the configured one rather than the width the model emits: every
+    refresh would embed every line again."""
+    world.embedder.emits = 4
     await _refresh()
     assert all(len(r["embedding"]) == 4 for r in world.ch.rows())
     world.embedder.calls.clear()
     world.ch.calls.clear()
+    await _refresh()
+    assert world.embedder.calls == [] and world.ch.rows() == []
     world.lines = [*world.lines, _line("copy", card_key="copy", line=world.lines[0].line)]
     await _refresh()
-    assert world.embedder.calls == []
+    assert world.embedder.calls == [] and world.embedder.probes == 1  # probed once
     [reused] = world.ch.rows()
     assert (reused["card_key"], len(reused["embedding"])) == ("copy", 4)
 
 
-async def test_a_new_emitted_width_embeds_every_line_again(world: _World) -> None:
+async def test_a_new_emitted_width_embeds_every_line_again(
+    world: _World, monkeypatch: pytest.MonkeyPatch
+) -> None:
     await _refresh()
     world.embedder.calls.clear()
     world.embedder.emits = 2
+    monkeypatch.setattr(embedder_mod, "_probed_dim", None)  # a process started since
     await _refresh()
     assert sorted(world.embedder.embedded()) == sorted(line.line for line in world.lines)
 

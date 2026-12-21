@@ -5,11 +5,12 @@
 -- reads it, so a line grants no access. An item of a mirrored source gets no line: its
 -- name comes from its mirror, and nothing of a mirror is written or embedded outside it.
 -- Derived from the registry and the cards, and rebuilt by `catalog_section.refresh_index`,
--- which re-embeds only a line whose text or model changed and writes a removed card as a
--- tombstone (`removed`, no line, no vector) that it deletes 30 days later; no TTL, since a
--- TTL merge could drop a tombstone's part while an older line stays in another. Written
--- only once every live replica runs this migration, so every build that erases a
--- namespace deletes its rows. Configured names and admin text, no memory content.
+-- which re-embeds only a line whose text, model or vector width changed and writes a
+-- removed card as a tombstone (`removed`, no line, no vector) that it deletes 30 days
+-- later; no TTL, since a TTL merge could drop a tombstone's part while an older line stays
+-- in another. Written only once every live replica runs this migration, so every build
+-- that erases a namespace deletes its rows. Configured names and admin text, no memory
+-- content.
 CREATE TABLE IF NOT EXISTS loom.knowledge_catalog_index
 (
     `org` LowCardinality(String),
@@ -28,7 +29,9 @@ CREATE TABLE IF NOT EXISTS loom.knowledge_catalog_index
     `line` String DEFAULT '',
     `line_sha256` String DEFAULT '',
     `model` LowCardinality(String) DEFAULT '',
-    `embedding` Array(Float32),
+    -- Two bytes a dimension, as Loom's other vectors: a search reads the vector of every
+    -- live line of its namespaces.
+    `embedding` Array(BFloat16) CODEC(NONE),
     `removed` Bool DEFAULT false,
     `written_at` DateTime64(3, 'UTC') DEFAULT now64(3),
     `version` UInt64 DEFAULT toUInt64(toUnixTimestamp64Nano(now64(9)))

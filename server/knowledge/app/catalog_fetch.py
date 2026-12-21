@@ -17,15 +17,17 @@ from server.knowledge.domain.catalog_card import parse_card_uri, rung_text
 from server.knowledge.domain.hidden_text import Served
 
 CARD_FIELDS_REFUSED = (
-    "catalog:// addresses a current catalogue card: known_as_of, revision, draft, draft_id, "
-    "include_turns, turns_cursor and include_hidden do not apply. Send the address alone."
+    "catalog:// addresses a current catalogue card: include_superseded, known_as_of, "
+    "revision, draft, draft_id, include_turns, turns_cursor and include_hidden do not apply. "
+    "Send the address alone."
 )
 
 
 def check(input: KnowledgeGetInput) -> None:
     """Refuse the fields of a read of a document's past, drafts, turns or hidden text."""
     if (
-        input.known_as_of is not None
+        input.include_superseded
+        or input.known_as_of is not None
         or input.revision is not None
         or input.draft is not None
         or input.draft_id is not None

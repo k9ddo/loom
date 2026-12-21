@@ -86,7 +86,8 @@ VECTOR_COLUMNS: Final[Mapping[tuple[str, str], VectorClass | Excluded]] = Mappin
         ("discussion_turns", "turn_confidence"): Excluded("per-turn confidences, not a vector"),
         ("events", "scores"): Excluded("scores of an event's hits, not a vector"),
         ("knowledge_catalog_index", "embedding"): Excluded(
-            "catalogue card lines, compared whole: the cards of an org's namespaces are few"
+            "catalogue card lines, compared whole: a search reads every live line of its"
+            " namespaces, at most catalog_section.INDEX_LINES_MAX each"
         ),
     }
 )

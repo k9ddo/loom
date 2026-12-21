@@ -2261,16 +2261,20 @@ so a sync leaves it as it is.
   facets, items, data sets, examples and last probe, as `knowledge.catalog` shows it to
   that reader, and a long card pages by `chars` as a document does. An address in another
   namespace than `namespace`, of a card the reader is not shown or of none answers
-  `found: false`. `known_as_of`, `revision`, `draft`, `draft_id`, `include_turns`,
-  `turns_cursor` and `include_hidden` are refused with 422 `VALIDATION_FAILED`. A
-  `catalog://` address names a card alone: `knowledge.add`, `.upsert`, `.bulk_add` and
-  `.ingest` refuse a `source_uri` that starts with it (422 `VALIDATION_FAILED`).
-- The section runs on the first page of a search that names no `sections`. A question
-  with no words, `reviewed_only`, a literal filter (`contains`, `match: "all"`,
-  `uri_prefix`), `tags`, `exclude_tags`, `since` and `until` skip it (`no_query`,
-  `filtered_out`). When the question cannot be embedded, the section serves the cards it
-  names exactly and its leg is `partial`, with the error's code and the namespaces the
-  fan-out left unread.
+  `found: false`. `include_superseded`, `known_as_of`, `revision`, `draft`, `draft_id`,
+  `include_turns`, `turns_cursor` and `include_hidden` are refused with 422
+  `VALIDATION_FAILED`. A `catalog://` address names a card alone: `knowledge.add`,
+  `.upsert`, `.bulk_add` and `.ingest` refuse a `source_uri` that starts with it (422
+  `VALIDATION_FAILED`). A document an earlier release stored at such an address is still
+  listed and searched, but `knowledge.get` of the address reads the card: `knowledge.list`
+  with `uri_prefix` `catalog://` finds such documents, and once one is written again at
+  another address, `knowledge.delete` removes the old one.
+- The section runs on the first page of a search that names no `sections`, and not at
+  another time (`known_as_of`, `as_of`). A question with no words, `reviewed_only`, a
+  literal filter (`contains`, `match: "all"`, `uri_prefix`), `tags`, `exclude_tags`,
+  `since` and `until` skip it (`no_query`, `filtered_out`). When the question cannot be
+  embedded, the section serves the cards it names exactly and its leg is `partial`, with
+  the error's code and the namespaces the fan-out left unread.
 - The lines and their vectors are refreshed when a card's text changes, when a source is
   added or removed, and once per namespace in each pass of the governance worker (its
   [index lane](../architecture/source-governance.md#card-tags)). A line is embedded again
