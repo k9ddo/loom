@@ -919,13 +919,15 @@ class Rebuild:
         """`--history-checked` as a next step names a command with it: bare where the step asks
         for a new check by hand, which covers until the run it names starts; for a run given
         it, with the time its check by hand covers to (`checked_to`), or `to` where the step
-        named each delete since then to check; else ''."""
+        named each delete since then to check; else '', as for a run given it bare that
+        stopped before it read its start: the next run's start is no time anyone checked
+        to, so that run asks for a check by hand where a listing may be cut."""
         if anew:
             return " --history-checked"
         if not self.a.history_checked:
             return ""
         to = to or self.checked_to()
-        return f" --history-checked {to}" if to else " --history-checked"
+        return f" --history-checked {to}" if to else ""
 
     def resume(
         self, since: int | None, exchanged: bool, anew: bool = False, to: UtcTime | None = None

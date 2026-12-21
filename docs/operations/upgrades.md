@@ -759,10 +759,10 @@ Upgrading to the first release after 1.4 does not roll: it is
    last `finished_mutations_to_keep` finished mutations (100 by default, 0 keeps all), so
    the rollback refuses once the new layout lists that many, or the old table that many
    since. It refuses too once the new layout's setting changed since its creation, since
-   raising it does not bring back what a lower value dropped, when a Replicated new
-   layout's oldest listed mutation id is not `0000000000` (one dropped or killed), and
-   when the old table was altered since that creation, as a setting lowered and raised
-   again leaves it. Check by hand that each erasure since the time the swapping run's
+   raising it does not bring back what a lower value dropped (one lowered and then reset to
+   its default reads as unchanged), when a Replicated new layout's oldest listed mutation
+   id is not `0000000000` (one dropped or killed), and when the old table was altered since
+   that creation, as a setting lowered and raised again leaves it. Check by hand that each erasure since the time the swapping run's
    `swap:` line says its checks cover from reached both tables (`system.query_log` lists
    the statements while its TTL keeps them, each under the name its table had when it ran,
    which the exchange swapped, and each node its own: on a cluster read

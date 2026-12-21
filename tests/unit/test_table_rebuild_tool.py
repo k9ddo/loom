@@ -1721,6 +1721,25 @@ def test_a_rollback_interrupted_before_its_exchange_keeps_its_history_flag(
     )
 
 
+class _StopAtStart(_CH):
+    """A signal at the run's first read of the server's clock."""
+
+    def query(self, sql: str, parameters: Any = None, settings: Any = None) -> _Result:
+        if sql.startswith("SELECT formatDateTime(now(), "):
+            raise tr.Interrupted("signal 15")
+        return super().query(sql, parameters, settings)
+
+
+def test_a_rollback_stopped_before_it_read_its_start_names_no_flag(capsys: Any) -> None:
+    """A rollback given `--history-checked` bare that a signal stops before it reads its
+    start knows no time the check by hand covers to: it names itself again without the flag,
+    whose bare form would vouch for a check until the next run's start."""
+    ch = _StopAtStart(**_rolled_back_tables())
+    assert _run(ch, "--rollback", "--history-checked", "--yes") == tr.INTERRUPTED
+    step = _next(capsys.readouterr().out)
+    assert f"swapped: {_ROLLBACK} --yes` undoes it" in step and "--history-checked" not in step
+
+
 @pytest.mark.parametrize("stepped", [True, False], ids=["steps", "no-steps"])
 def test_a_dry_run_on_a_swapped_table_names_the_yes_only_for_steps_left_to_run(
     stepped: bool, tmp_path: Path, capsys: Any
