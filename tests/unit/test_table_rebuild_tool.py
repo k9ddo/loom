@@ -178,8 +178,10 @@ def test_an_erasure_during_a_rollback_stays_done_on_a_real_server(
     old, both = "('a', 'keep', 1), ('b', 'gone', 1)", "('c', 'gone', 2), ('d', 'keep', 2)"
     run(
         [
-            f"CREATE TABLE loom.e {cols} ENGINE = ReplacingMergeTree(v) ORDER BY (ns, k)",
+            # The old table first: the rollback reads its deletes from the new layout's
+            # creation, and one created a second later reads as altered since.
             f"CREATE TABLE loom.e_pre_rebuild {cols} ENGINE = ReplacingMergeTree(v) ORDER BY k",
+            f"CREATE TABLE loom.e {cols} ENGINE = ReplacingMergeTree(v) ORDER BY (ns, k)",
             f"INSERT INTO loom.e VALUES {old}, {both}",  # c and d written since the swap
             f"INSERT INTO loom.e_pre_rebuild VALUES {old}",
         ],
@@ -2452,6 +2454,32 @@ def test_a_drop_after_a_rollback_keeps_the_copy_while_one_table_alone_took_a_del
     assert _dropped(ch)
 
 
+def test_a_flagged_rollback_or_drop_names_the_drop_with_the_time_its_check_covered_to(
+    capsys: Any,
+) -> None:
+    """A rollback given `--history-checked` that finishes names the drop with the time its
+    check by hand covered to, which the drop needs on the same cut listings; a drop given it
+    that a signal stops names itself again with it."""
+    tables = _rolled_back_tables()
+    # Both tables list one saga's delete, more than the server keeps: a cut history.
+    tables["code_test_facets"]["mutations"] = [(_ERASED, 1)]
+    tables["code_test_facets_pre_rebuild"]["mutations"] = [(_ERASED_THERE, 1)]
+    ch = _Stopped("DROP TABLE", **tables)
+    ch.keep = 1
+    assert _run(ch, "--rollback", "--history-checked", "--yes") == tool.OK
+    flag = f" --history-checked {_STARTED}"
+    assert f"holds the new one: {_DROP}{flag} --yes` drops it when done" in (
+        capsys.readouterr().out
+    )
+    assert _run(ch, "--drop-pre-rebuild", "--yes") == tool.REFUSED and not _dropped(ch)
+    capsys.readouterr()
+    assert _run(ch, "--drop-pre-rebuild", flag.split()[0], _STARTED, "--yes") == tr.INTERRUPTED
+    assert f"{_DROP}{flag} --yes`" in _next(capsys.readouterr().out)
+    ch.stop = False
+    assert _run(ch, "--drop-pre-rebuild", flag.split()[0], _STARTED, "--yes") == tool.OK
+    assert _dropped(ch)
+
+
 def _cut(on_live: list[tuple[Any, ...]], on_copy: list[tuple[Any, ...]]) -> _CH:
     """After a rollback's exchange, the live table (the old layout) and the copy took
     `on_live` and `on_copy`, and the server keeps one finished mutation: both listings may
@@ -2591,6 +2619,21 @@ def test_a_resume_the_next_step_names_compares_each_delete_since_the_check_by_ha
     assert f"`ALTER TABLE loom.code_test_facets_pre_rebuild {tool.mutation_body(later)}`" in step
     assert body not in step  # the one checked, before the time the command names
     assert drop == ["--drop-pre-rebuild", "--history-checked", _at(38), "--yes"]
+
+
+def test_a_printed_time_is_in_utc_whatever_the_host_s_zone(monkeypatch: Any) -> None:
+    """The tool's client reads a `DateTime` in UTC: a time without a zone prints as it is,
+    and one with a zone in UTC, on a host in a zone with daylight saving too."""
+    monkeypatch.setenv("TZ", "America/New_York")
+    time.tzset()
+    try:
+        assert tool.shown(datetime(2000, 7, 1, 12, 0, 0)) == "2000-07-01T12:00:00Z"
+        assert tool.shown("2000-07-01 12:00:00") == "2000-07-01T12:00:00Z"
+        aware = datetime.fromisoformat("2000-07-01T08:00:00-04:00")
+        assert tool.shown(aware) == "2000-07-01T12:00:00Z"
+    finally:
+        monkeypatch.undo()
+        time.tzset()
 
 
 def test_the_check_by_hand_takes_a_time_in_utc() -> None:

@@ -796,12 +796,11 @@ class Rebuild:
         refuses. Past `--history-checked`, one that may have dropped a mutation created since
         the time the check by hand covers to still refuses (`dropped_since`), and one cut
         before then cannot show that its table lacks a delete the other took, whose match it
-        may have dropped however old: the check by hand
-        covers one from before the time it covers to (`since_checked`), and one since is named
-        to run only where the query log shows the table lacks it (`_TAKEN`), after which the
-        check covers until the listings were read, the time the next step names. The drop
-        after a rollback runs it too, as one that copies nothing back (`rolled_back_change`):
-        its next step names the drop again."""
+        may have dropped however old: the check by hand covers one from before the time it
+        covers to (`since_checked`), and one since is named to run only where the query log
+        shows the table lacks it (`_TAKEN`), after which the check covers until the listings
+        were read, the time the next step names. The drop after a rollback runs it too, as one
+        that copies nothing back (`rolled_back_change`): its next step names the drop again."""
         row = self.table_row(new)
         assert row is not None  # the caller found it
         bound = row[2]
@@ -1023,8 +1022,9 @@ class Rebuild:
         twin = self.table_row(self.twin)
         if twin is not None and not self.a.restart:
             return (
-                f"loom.{self.twin} (created {twin[2]}, {tr.row_count(self.ch, self.twin)} rows) "
-                "is another run's lock or its leftover: pass --restart once no run is live"
+                f"loom.{self.twin} (created {shown(twin[2])}, "
+                f"{tr.row_count(self.ch, self.twin)} rows) is another run's lock or its "
+                "leftover: pass --restart once no run is live"
             )
         if self.mutations():
             return f"loom.{self.t} has an unfinished mutation; wait for it"
@@ -1082,7 +1082,9 @@ class Rebuild:
                 settled=self.settled,
                 rolled_back=False if self.rollback_started else None,
                 since=self.rollback_since,
-                rollback_flags=self.checked_flag() if self.a.rollback else "",
+                rollback_flags=(
+                    self.checked_flag() if self.a.rollback or self.a.drop_pre_rebuild else ""
+                ),
             )
         )
 
@@ -1606,9 +1608,12 @@ class Rebuild:
                 f"({self.merges_failed})"
             )
             return POSTCONDITION
+        # The drop's checks read the same listings: the time this run's check covered to
+        # goes with it.
         log(
-            f"ROLLED BACK: loom.{self.t} is the old layout again; "
-            f"loom.{self.pre} holds the new one, drop it when done"
+            f"ROLLED BACK: loom.{self.t} is the old layout again; loom.{self.pre} holds the new "
+            f"one: `{self.run_line} --drop-pre-rebuild{self.checked_flag()} --yes` drops it when "
+            "done"
         )
         return OK
 
