@@ -188,13 +188,14 @@ _monotonic = time.monotonic
 
 class _LaneFlight:
     """A query-lane inference its callers share (`_on_query_lane`): its future, how many of
-    them await it and when one that joined it in flight last left (`_monotonic`), under the
-    embedder's `_lane_guard`."""
+    them await it, when one that joined it in flight last left (`_monotonic`) and whether
+    one left without its vector, under the embedder's `_lane_guard`."""
 
     def __init__(self, future: Future[list[float]]) -> None:
         self.future = future
         self.waiters = 0
         self.left = 0.0
+        self.missed = False
 
 
 def _failed(future: Future[list[float]]) -> bool:
@@ -553,13 +554,14 @@ class LocalEmbedder:
         or its own bound cancels it. An inference whose callers have all been gone that long
         when its turn comes (a search that failed at its last try, a leg its request's
         deadline cut) does not run, so a failed search leaves the lane no work once a bound
-        has passed, and a caller that comes after that starts another. One that ends with
-        all its callers gone, or whose last caller leaves before the event loop hands it the
-        vector, keeps its vector, which no query cache holds, while the last of them still
-        counts: a retry that reaches the lane meanwhile, or another caller with its key that
-        sends the same text, takes it, and the first query a request sends to the lane after
-        that drops it (`_drop_kept`). A failure raises in every caller waiting on it, is not
-        kept, and the next call sends the text again.
+        has passed, and a caller that comes after that starts another. One a caller left
+        without its vector, before its end or before the event loop handed it the vector,
+        keeps that vector, which no query cache holds, even when another caller received it,
+        while the last of its callers still counts: a retry that reaches the lane meanwhile,
+        or another caller with its key that sends the same text, takes it, and the first
+        query a request sends to the lane after that drops it (`_drop_kept`). A failure
+        raises in every caller waiting on it, is not kept, and the next call sends the text
+        again.
 
         Keyed by org as the query cache and its flights are (`genai.cache_org`), so a
         search's time never tells one org of another's query. Private work, whose vectors
@@ -594,12 +596,12 @@ class LocalEmbedder:
             return infer()
 
         def landed(done: Future[list[float]]) -> None:
-            # A vector no caller awaits stays for the retries of those that left.
+            # A vector a caller left without stays for that caller's retry.
             with guard:
                 current = flights.get(key)
                 if current is None or current.future is not done:
                     return
-                if current.waiters or _failed(done):
+                if (current.waiters and not current.missed) or _failed(done):
                     del flights[key]
 
         with guard:
@@ -626,13 +628,14 @@ class LocalEmbedder:
                 flight.waiters -= 1
                 if not kept:  # a kept vector stays only as long as its own callers count
                     flight.left = _monotonic()
-                # The last caller leaving without the vector the inference ended with (a
-                # bound cancelled it before the loop delivered it) keeps it, as callers gone
-                # before the end do: `landed` may have removed it while that caller still
-                # waited. A new flight under the key stays.
-                done = flight.future.done() and not _failed(flight.future)
-                if done and not (received or flight.waiters):
-                    flights.setdefault(key, flight)
+                # A caller leaving without the vector the inference ended with (a bound
+                # cancelled it before the loop delivered it) keeps it, as one gone before
+                # the end does: `landed` may have removed it while that caller, or another
+                # that then received it, still waited. A new flight under the key stays.
+                if not received:
+                    flight.missed = True
+                    if flight.future.done() and not _failed(flight.future):
+                        flights.setdefault(key, flight)
 
     def _drop_kept(self, rejoin: float) -> None:
         """Drops the query-lane vectors kept for callers that left once the last of them has

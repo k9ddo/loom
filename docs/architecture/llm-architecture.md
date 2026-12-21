@@ -118,8 +118,8 @@ The legs of one search that embed the same text (`memory.search` may add the dat
 query names, a respelled identifier or a HyDE passage) share one vector: the one cached
 for the org, or, under [private work](live-broker.md#private-work), which caches none,
 on a model with a query lane (`local:qwen3-0.6b`), the inference another leg of the
-request has queued or is running, or one whose last caller left without its vector, kept
-until one search bound after that caller left. None waits behind a document
+request has queued or is running, or one a caller left without its vector, kept until
+one search bound after the last caller left. None waits behind a document
 (`SEARCH_QUERY_CALLS` in `tests/unit/test_embed_purpose_census.py`).
 
 Every other query keeps the input limit: `code.ask`'s question, `code.search`'s query (an

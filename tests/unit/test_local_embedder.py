@@ -2228,6 +2228,40 @@ async def test_a_private_search_retry_after_its_bound_takes_the_vector_its_cance
     assert _HeldQuery.calls == [["warm up"], ["q: where is the config"]]
 
 
+@pytest.mark.asyncio
+async def test_a_retry_takes_the_vector_its_cancelled_try_left_to_a_caller_that_received_it(
+    _held_query, _lane_clock: ManualClock
+) -> None:
+    """A search's bounded section and an unbounded one of the same request share the query
+    inference. The bound cancels the bounded try while it runs, and the other section then
+    receives the vector: the lane keeps it for the try's retry all the same, which would
+    otherwise run the text a second time."""
+    from server.core import request_work
+
+    e, queries = _held_query
+    sent = "q: where is the config"
+    _as_org("acme")
+    bag = request_work.RequestWork()
+    with request_work.bind(bag):
+        bounded = _private_embed(e, "where is the config")
+        other: asyncio.Task[list[float]] | None = None
+        try:
+            assert await asyncio.to_thread(_HeldQuery.entered.wait, 30)
+            other = _private_embed(e, "where is the config")
+            flight = e._lane_flights[("request", bag.share_key, sent)]
+            await _until(lambda: flight.waiters == 2, "the other section joins the try's")
+            bounded.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await bounded
+        finally:
+            _HeldQuery.release.set()
+        assert other is not None
+        assert await other == [1.0, 0.0]
+        assert await _private_embed(e, "where is the config") == [1.0, 0.0]
+    assert len(queries) == 1, "the retry took the vector the other section received"
+    assert _HeldQuery.calls[1:] == [[sent]]
+
+
 @pytest.mark.parametrize(
     "outside", ["nothing bound", "an org with no request bound", "a worker pass"]
 )
@@ -2300,5 +2334,6 @@ async def test_a_failed_query_inference_raises_in_its_caller_and_the_next_call_r
     _as_org("acme")
     with pytest.raises(RuntimeError, match="the session failed"):
         await e.embed("where is the config")
+    assert not e._lane_flights, "the failure is not kept"
     assert await e.embed("where is the config") == [1.0, 0.0]
     assert len(queries) == 2, "the failed inference is not shared with the next call"
