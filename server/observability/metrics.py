@@ -365,9 +365,9 @@ def _init_search_instruments(meter: Any) -> None:
         description="Read replies cut to their reply budget, by reply shape and reason",
         unit="1",
     )
-    # Document hits a search folded into another: a copy of the same passage, or under
-    # `collapse_documents` another passage of the same document. Tells how much of a page
-    # copies would otherwise fill.
+    # Document hits folded into a hit an answer serves: a copy of the same passage, or
+    # under `collapse_documents` another passage of the same document. Tells how much of
+    # a page copies would otherwise fill.
     _search_collapsed = meter.create_counter(
         name="loom.search.collapsed_total",
         description="Document hits folded into another hit, by reason",
@@ -1751,14 +1751,17 @@ def record_reply_cut(op_class: str, reason: str) -> None:
         pass
 
 
-def record_search_collapsed(reason: str, n: int) -> None:
-    """`n` document hits of one search folded into another, for `reason`: `same_text`,
-    `same_link` or `replaced` for a copy (`dedupe`), `document` for another passage of
-    the hit's document (`collapse_documents`). Counts only; never raises."""
-    if _search_collapsed is None or n <= 0:
+def record_search_collapsed(folded: Mapping[str, int]) -> None:
+    """The document hits one answer serves folded into another, by reason: `same_text`,
+    `same_link` or `replaced` for a copy in a hit's `alternates` (`dedupe`), `document`
+    for another passage of the hit's document (`collapse_documents`). Counts only;
+    never raises."""
+    if _search_collapsed is None:
         return
     try:
-        _search_collapsed.add(n, attributes={"reason": reason})
+        for reason, n in folded.items():
+            if n > 0:
+                _search_collapsed.add(n, attributes={"reason": reason})
     except Exception:  # noqa: BLE001 — telemetry must never fail the caller
         pass
 

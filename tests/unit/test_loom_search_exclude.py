@@ -21,7 +21,7 @@ from server.memory.app.loom_search import fanout
 from server.memory.app.loom_search import plan as loom_plan
 from server.memory.app.loom_search.sections import Seen
 from server.settings import Settings
-from tests.unit._search_plan import plan_of, turns_found
+from tests.unit._search_plan import plan_of, search_plan, turns_found
 
 DOC = hit_ref("home", "handbook.md", 0, 1)
 TURN = "session:s-1#3"
@@ -67,11 +67,34 @@ def test_each_ref_goes_to_the_section_that_serves_it(refs: list[str], seen: Seen
     assert loom_plan.seen_refs(refs) == seen
 
 
-def test_the_knowledge_search_takes_the_document_refs_and_the_fold_fields() -> None:
-    asked = loom_plan.knowledge_input(
-        _input(exclude=[TURN, DOC, "prefs/editor"], collapse_documents=True), "this"
+async def test_the_knowledge_search_takes_the_document_refs_and_the_fold_fields(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Fails when the plan sends the knowledge search a ref of another section, or routes
+    # the refs once for the plan and otherwise for the knowledge search.
+    from server.knowledge.app.source_access import ReadPlan
+
+    asked: list[KnowledgeSearchInput] = []
+
+    async def knowledge(input: KnowledgeSearchInput, repo_namespace: str) -> Any:
+        asked.append(input)
+        return None, ReadPlan(input.org)
+
+    async def fanned(org: str, namespace: str, scope: str) -> tuple[list[str], list[str]]:
+        return [namespace], []
+
+    monkeypatch.setattr(loom_plan, "_prepare_knowledge", knowledge)
+    monkeypatch.setattr("server.auth.fanout.namespaces_to_search", fanned)
+    plan = await search_plan(
+        org="acme",
+        namespace="home",
+        query="deploy day",
+        exclude=[TURN, DOC, "prefs/editor"],
+        collapse_documents=True,
     )
-    assert (asked.exclude, asked.dedupe, asked.collapse_documents) == ([DOC], True, True)
+    [know] = asked
+    assert (know.exclude, know.dedupe, know.collapse_documents) == ([DOC], True, True)
+    assert plan.exclude == Seen((DOC,), frozenset({TURN}), ("prefs/editor",))
     plain = loom_plan.knowledge_input(_input(dedupe=False), "this")
     assert (plain.exclude, plain.dedupe, plain.collapse_documents) == ([], False, False)
 

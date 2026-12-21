@@ -451,7 +451,9 @@ class _SearchHit(Evidence):
     siblings_folded: int = 0
     # The copies of this passage the search folded into the hit (`dedupe`), in rank
     # order, each one you read: the same text, the same link at its source at the same
-    # chunk, or a document this one replaces. Absent when none was.
+    # chunk, or a document this one replaces and its copies. The hit is served in the
+    # best-ranked copy's place with its ranking (`similarity`, `distance`, `score`,
+    # `lexical_score`, `matched_by`, `rerank_score`, `ranked_by`). Absent when none was.
     alternates: list[Alternate] = Field(default_factory=list)
     # The document's provenance: the agent and session that wrote it ('-' for
     # none) and its class (`asserted` for a writer's own content; `derived`,
@@ -567,6 +569,9 @@ class _SearchHit(Evidence):
     # (`hit_marks.apply`); None when none does. Not served: a surface that serves the hit
     # as text leads it with `stale_note`, and the ledger names the section.
     _lowered_by: str | None = PrivateAttr(default=None)
+    # The other hits of its document `collapse_documents` folded into the hit, which
+    # `siblings_folded` counts too. Not served: the answer's fold count reads it.
+    _documents_folded: int = PrivateAttr(default=0)
 
 
 class KnowledgeSearchInput(ReplyChars):

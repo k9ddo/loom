@@ -73,18 +73,22 @@ def test_one_link_at_one_chunk_of_two_documents_folds() -> None:
             _item(0, "a", link="https://x.example.com/p"),
             _item(1, "b", chunk=1, link="https://x.example.com/p"),
         ],
-        # Two chunks of one document share its link and are not copies of each other.
+        # One chunk of one document twice, such as two of its versions, shares the link:
+        # the rule joins two documents only.
         [
             _item(0, "a", link="https://x.example.com/p"),
             _item(1, "a", link="https://x.example.com/p"),
         ],
         # No link equals no other.
         [_item(0, "a"), _item(1, "b")],
+        # Nor does no text: a chunk with none is no copy of another.
+        [_item(0, "a", digest=""), _item(1, "b", digest="")],
     ],
-    ids=["another-chunk", "one-document", "no-link"],
+    ids=["another-chunk", "one-document", "no-link", "no-text"],
 )
 def test_hits_that_are_no_copies_stay(items: list[FoldItem]) -> None:
-    # Fails when a link alone folds distinct passages, or an empty link matches another.
+    # Fails when a link alone folds distinct passages, or an empty link or text matches
+    # another.
     assert fold(items) == []
 
 
@@ -99,6 +103,67 @@ def test_a_replaced_document_joins_its_replacement_which_is_kept() -> None:
         ]
     )
     assert groups == [Group(keeper=2, at=0, others=((0, "replaced"),))]
+
+
+def test_a_copy_of_the_replaced_passage_is_replaced_too() -> None:
+    # Fails when a copy of the outdated text at another address, of a higher grade or
+    # fresher, is kept over the document that replaces it, or is named as anything but
+    # outdated.
+    groups = fold(
+        [
+            _item(0, "old", digest="x", replaced_by=("team", "new")),
+            _item(1, "mirror", digest="x", authority=3, fresh_at=NEW),
+            _item(2, "new"),
+        ]
+    )
+    assert groups == [Group(keeper=2, at=0, others=((0, "replaced"), (1, "replaced")))]
+
+
+def test_a_copy_of_the_replacement_is_kept_by_its_grade() -> None:
+    # The replacement's own copies compete as copies do, by grade; the old one is out.
+    groups = fold(
+        [
+            _item(0, "old", replaced_by=("team", "new")),
+            _item(1, "new", digest="y"),
+            _item(2, "mirror", digest="y", authority=3),
+        ]
+    )
+    assert groups == [Group(keeper=2, at=0, others=((0, "replaced"), (1, "same_text")))]
+
+
+def test_a_replacement_with_the_old_text_is_kept_over_it() -> None:
+    groups = fold(
+        [
+            _item(0, "old", digest="x", replaced_by=("team", "new"), authority=3),
+            _item(1, "new", digest="x"),
+        ]
+    )
+    assert groups == [Group(keeper=1, at=0, others=((0, "same_text"),))]
+
+
+def test_a_passage_joins_one_replacer() -> None:
+    # Two copies of one text, each replaced by its own document: the passage folds into
+    # the first copy's replacer, and the other replacer, no copy of it, stays its own hit.
+    groups = fold(
+        [
+            _item(0, "old-a", digest="x", replaced_by=("team", "new-a")),
+            _item(1, "old-b", digest="x", replaced_by=("team", "new-b")),
+            _item(2, "new-b"),
+            _item(3, "new-a"),
+        ]
+    )
+    assert groups == [Group(keeper=3, at=0, others=((0, "replaced"), (1, "replaced")))]
+
+
+def test_a_chain_of_replacements_keeps_its_last() -> None:
+    groups = fold(
+        [
+            _item(0, "v1", replaced_by=("team", "v2")),
+            _item(1, "v2", replaced_by=("team", "v3")),
+            _item(2, "v3"),
+        ]
+    )
+    assert groups == [Group(keeper=2, at=0, others=((0, "replaced"), (1, "replaced")))]
 
 
 def test_a_replacer_outside_the_hits_folds_nothing() -> None:

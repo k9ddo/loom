@@ -1514,6 +1514,99 @@ async def test_a_page_serves_the_alternates_the_caller_still_reads(
     assert parked._namespaces(input, page) == {ORG: sorted({NS, "shared", "closed"})}
 
 
+async def test_a_page_leaves_out_a_mirrored_alternate_whose_access_was_revoked(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A parked hit's mirrored alternates are read again through the mirror's access
+    check: one whose access list no longer admits the caller is left out of the hit's
+    alternates and counted nowhere, while one the list still admits is served, under the
+    address it was served at."""
+    from server.knowledge.app import hit_documents, parked_reads, source_access
+    from server.knowledge.app.search import ChunkHit
+
+    text = "We ship on Friday."
+
+    async def readable(org: str, namespace: str, namespaces: list[str]) -> set[str]:
+        return set(namespaces)
+
+    async def own(input: Any, model: str, refs: Any) -> dict[int, ChunkHit]:
+        return {
+            i: ChunkHit(
+                namespace=ref["ns"],
+                source_uri=ref["uri"],
+                chunk_idx=0,
+                doc_version=1,
+                content=text,
+                context="",
+                tags=[],
+                distance=0.0,
+            )
+            for i, ref in refs
+        }
+
+    checked: list[str] = []
+
+    class _Plan:
+        marked = False
+
+        async def check(self, candidates: list[Any], *, chunks: bool) -> list[Any]:
+            checked.extend(c["namespace"] for c in candidates)
+            return [
+                SimpleNamespace(namespace=NS, candidate=c)
+                for c in candidates
+                if c["namespace"] != "mirror-revoked"
+            ]
+
+        def discoverable(self, item: Any) -> bool:
+            return True
+
+    async def prepare(org: str, namespaces: Any) -> _Plan:
+        return _Plan()
+
+    async def hydrate(plan: Any, pools: Any, *, model: str, discovery: bool) -> Any:
+        rows = [
+            {**a.candidate, "content": text, "context": "", "tags": []} for a in pools["semantic"]
+        ]
+        return {
+            "semantic": [
+                SimpleNamespace(row=r, admitted=a)
+                for r, a in zip(rows, pools["semantic"], strict=True)
+            ]
+        }
+
+    async def dressed(input: Any, hits: list[Any], **kw: Any) -> list[Any]:
+        return hits
+
+    async def fill(org: str, hits: list[Any]) -> dict[Any, Any]:
+        return {}
+
+    monkeypatch.setattr(parked_reads, "readable_subset", readable)
+    monkeypatch.setattr(parked_reads, "_own_chunks", own)
+    monkeypatch.setattr(parked_reads, "hydrate", hydrate)
+    monkeypatch.setattr(source_access, "prepare", prepare)
+    monkeypatch.setattr(parked_reads, "dressed_hits", dressed)
+    monkeypatch.setattr(hit_documents, "fill", fill)
+    monkeypatch.setattr(parked_reads, "get_embedder", lambda: SimpleNamespace(model_name="m"))
+
+    def mirrored(mirror: str, uri: str) -> dict[str, Any]:
+        stored = [mirror, f"{uri}#source-1"]
+        return {"ns": NS, "uri": uri, "stored": stored, "chunk": 0, "doc_version": 1}
+
+    alternates = [
+        {**mirrored("mirror-kept", "drive:kept"), "why": "same_text"},
+        {**mirrored("mirror-revoked", "drive:revoked"), "why": "same_text"},
+    ]
+    refs: list[Any] = [(1, {"ns": NS, "uri": "doc://a", "alternates": alternates})]
+    input = KnowledgeSearchInput(org=ORG, namespace=NS, query="ship")
+    served, failed, _ = await parked_reads.serve_parked_chunks(input, refs)
+    [(_, hit)] = served
+    assert failed == 0
+    assert sorted(checked) == ["mirror-kept", "mirror-revoked"]
+    assert [(a.namespace, a.source_uri, a.why) for a in hit.alternates] == [
+        (NS, "drive:kept", "same_text")
+    ]
+
+
 @pytest.mark.parametrize(
     ("actor", "transport", "served"),
     [("process:ci-bot", "http", False), ("human:ana", "mcp", False), ("human:ana", "http", True)],

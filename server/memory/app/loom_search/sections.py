@@ -23,7 +23,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
-from collections.abc import Awaitable, Callable, Collection, Iterable
+from collections.abc import Awaitable, Callable, Collection, Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Literal, Protocol
 
@@ -245,6 +245,9 @@ class SectionResult:
     # What the section's literal passes did, which its leg names once the answer-first
     # rules trimmed the answer; None for no literal.
     literal: LiteralOutcome | None = None
+    # The passages `collapse_documents` folded into each of the section's document hits,
+    # by hit ref, which the answer counts for the hits left after the trims.
+    documents_folded: Mapping[str, int] = field(default_factory=dict)
 
 
 class Section(Protocol):

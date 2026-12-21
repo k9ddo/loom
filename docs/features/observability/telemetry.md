@@ -332,9 +332,9 @@ named live source's leg is `live`. A row marked private holds neither key.
 present by reason ([retrieval quality](#retrieval-quality)); an answer for a past time is
 in these keys only.
 
-A successful `search.query` or `knowledge.search` row whose document hits folded copies
-carries `out_dedupe_collapsed`, how many folded into another hit's `alternates`, summed
-over the reasons; the request's `exclude` is stored as its count, never the refs.
+A successful `search.query` or `knowledge.search` row whose served document hits list
+copies carries `out_dedupe_collapsed`, how many their `alternates` hold, summed over the
+reasons; the request's `exclude` is stored as its count, never the refs.
 
 Code spans record exclusive stage milliseconds in `out_stage_ms` when the request
 has no response stage partition. The ledger includes spans after the retrieval
@@ -759,7 +759,7 @@ These catch a search that is fast and wrong, which HTTP metrics cannot see.
 | `loom.search.session_hits`              | counter   | session search hits served, by `source` and `match` (`lexical`, `semantic`, `both`)                                                                                                                                                                            |
 | `loom.search.lexical_capped`            | counter   | requests whose document search ranked a sample: a needed word held more postings in a namespace than the cap; once a request                                                                                                                                   |
 | `loom.search.coverage_incomplete`       | counter   | answers of `search.query`, `knowledge.search`, `memory.search` and `context.pack` for the present whose coverage is not complete, by `loom.operation` and `reason`, once per reason                                                                            |
-| `loom.search.collapsed_total`           | counter   | document hits of `search.query` and `knowledge.search` folded into another hit, by `reason`                                                                                                                                                                    |
+| `loom.search.collapsed_total`           | counter   | document hits folded into a hit an answer of `search.query` or `knowledge.search` serves, by `reason`, once per answer                                                                                                                                         |
 | `loom.reply.cut`                        | counter   | read replies cut to their [reply budget](../../reference/read-envelope.md#reply-budget), by `op_class` (the shape the op declares: `items`, `rows`, `ranges`, `self`; `default` for one that declares none) and `reason` (`reply_budget`, `transport_ceiling`) |
 | `loom.knowledge.lexical_tie_group`      | counter   | ranked lexical pages of `knowledge.search`, by `resolution`: how ties at the page's cut were ordered                                                                                                                                                           |
 | `loom.knowledge.keys_tie_group`         | counter   | ranked exact-key pages of `knowledge.search`, by `resolution`: how ties at the page's cut were ordered                                                                                                                                                         |
@@ -814,11 +814,12 @@ These catch a search that is fast and wrong, which HTTP metrics cannot see.
   ([read envelope](../../reference/read-envelope.md#coverage)). The same answers carry
   `out_coverage_complete` and `out_coverage_legs` in `loom.agent_events`.
 - `reason` of `loom.search.collapsed_total`: `same_text`, `same_link` and `replaced`
-  for a copy that folded into the hit kept (`dedupe`), and `document` for another
-  passage of a hit's document (`collapse_documents`)
-  ([copies](../knowledge.md#copies-seen-hits-and-one-hit-per-document)). A rising
-  `same_text` means one text is stored at many addresses. The answers carry the copies'
-  count in `out_dedupe_collapsed` in `loom.agent_events`.
+  for a copy listed in a served hit's `alternates` (`dedupe`), and `document` for
+  another passage of a served hit's document (`collapse_documents`)
+  ([copies](../knowledge.md#copies-seen-hits-and-one-hit-per-document)). A copy folded
+  into a hit the answer does not serve, past its page or left out after the search, is
+  not counted. A rising `same_text` means one text is stored at many addresses. The
+  answers carry the copies' count in `out_dedupe_collapsed` in `loom.agent_events`.
 
 ### Memory writes
 

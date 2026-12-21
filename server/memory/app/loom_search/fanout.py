@@ -21,8 +21,9 @@ from __future__ import annotations
 
 import logging
 from collections import Counter
-from collections.abc import Awaitable, Callable, Iterable, Sequence
+from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from contextlib import nullcontext
+from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Literal, NamedTuple
 
 from server.core import cut_deadline, request_tail, request_work, scan_slots
@@ -99,6 +100,7 @@ from server.memory.domain import code_change
 from server.memory.domain.context_block import keeps_served_place
 from server.memory.domain.cut_mark import marked
 from server.memory.domain.memory_kinds import kind_tags, serve_kinds_first
+from server.observability import metrics
 
 if TYPE_CHECKING:
     from server.knowledge.api.models_conversations import (
@@ -306,8 +308,9 @@ class _Knowledge(NamedTuple):
     built from scored (`lexical_leg.first_path`) and what their literal passes did,
     which its coverage leg names (`knowledge_leg`), and the coverage notes, the options
     served otherwise than sent and the archived hits left out of the search whose hits
-    it serves, with those that held no creation date under `date: "created"` and why
-    the reranker did not run; the section carries none of them."""
+    it serves, with those that held no creation date under `date: "created"`, why the
+    reranker did not run and the passages `collapse_documents` folded into each of its
+    hits, by ref; the section carries none of them."""
 
     section: dict[str, Any]
     lexical: str | None
@@ -317,6 +320,7 @@ class _Knowledge(NamedTuple):
     literal: LiteralOutcome | None = None
     no_created_at: int = 0
     rerank: RerankLeg | None = None
+    documents_folded: Mapping[str, int] = MappingProxyType({})
 
 
 async def _filtered_knowledge(
@@ -333,20 +337,19 @@ async def _filtered_knowledge(
     # and literal passes too.
     notes, applied, archived = first._coverage_notes, first.applied, first._archived_trimmed
     literal, uncreated, rerank = first._literal, first._no_created_at, first._rerank
+    served = first
 
     async def expanded(k: int) -> list[dict[str, Any]]:
-        nonlocal lexical, notes, applied, archived, literal, uncreated, rerank
+        nonlocal lexical, notes, applied, archived, literal, uncreated, rerank, served
         found = await widen(k)
         notes, applied, archived = found._coverage_notes, found.applied, found._archived_trimmed
         literal, uncreated, rerank = found._literal, found._no_created_at, found._rerank
+        served = found
         wider = found.model_dump()
-        # Widening changes the served reranker and the copies folded, and a wider ranking
-        # that read a sample leaves the answer incomplete; other metadata belongs to the
-        # first pass.
+        # Widening changes the served reranker, and a wider ranking that read a sample
+        # leaves the answer incomplete; other metadata belongs to the first pass, and the
+        # copies' count is the served hits' (`_note_folds_of_served`).
         know["reranked_by"] = wider["reranked_by"]
-        know.pop("dedupe_collapsed", None)
-        if "dedupe_collapsed" in wider:
-            know["dedupe_collapsed"] = wider["dedupe_collapsed"]
         lexical = first_path([lexical, found._lexical])
         return list(wider["results"])
 
@@ -358,7 +361,10 @@ async def _filtered_knowledge(
     section, below = knowledge_above_floor(know, floor, literal=plan.input.literal)
     if below:
         section[BELOW_FLOOR_DROPPED] = below
-    return _Knowledge(section, lexical, notes, tuple(applied), archived, literal, uncreated, rerank)
+    documents = {h.ref: h._documents_folded for h in served.results if h._documents_folded}
+    return _Knowledge(
+        section, lexical, notes, tuple(applied), archived, literal, uncreated, rerank, documents
+    )
 
 
 async def _ordinary_knowledge(
@@ -667,14 +673,21 @@ async def _knowledge_result(
     did rides on the result, for the leg to name once the answer is trimmed
     (`_coverage`)."""
     knowledge = await _published_knowledge(first, read, plan)
-    section, lexical, notes, applied, archived, literal, uncreated, rerank = knowledge
+    section, lexical, notes, applied, archived, literal, uncreated, rerank, documents = knowledge
     leg = knowledge_leg(
         lexical,
         section.get("namespaces_skipped") or [],
         sources_unread=isinstance(sources, coverage_sources.SourcesUnread),
     )
     leg.rerank = rerank
-    result = SectionResult("knowledge", section, leg, applied=list(applied), literal=literal)
+    result = SectionResult(
+        "knowledge",
+        section,
+        leg,
+        applied=list(applied),
+        literal=literal,
+        documents_folded=documents,
+    )
     result.notes.add(notes)
     result.trimmed["below_floor"] = int(section.get(BELOW_FLOOR_DROPPED) or 0)
     if archived:
@@ -980,6 +993,7 @@ async def search_sections(plan: SearchPlan, deadline: Deadline) -> tuple[dict[st
         _serve_kinds_first(payload, models, [] if page else plan.input.kinds_first, lead)
         _note_code_of_served(payload["memory"])
         _note_marks_of_served(payload["knowledge"])
+        _note_folds_of_served(payload["knowledge"], knowledge)
         if settled is not None:
             # The block is rendered from the rows left after trimming, through their models:
             # the dumps hide the score_components the restatement notes read. The
@@ -1175,6 +1189,22 @@ def _note_code_of_served(memory: dict[str, Any]) -> None:
     if "code_note" in memory:
         states = (str(h.get("code_state") or "") for h in memory["results"])
         memory["code_note"] = code_change.compared(states)
+
+
+def _note_folds_of_served(knowledge: dict[str, Any], result: SectionResult | None) -> None:
+    """Set the knowledge section's `dedupe_collapsed` from the hits left after trimming,
+    and count those with the passages `collapse_documents` folded into them (`result`'s
+    `documents_folded`) in `loom.search.collapsed_total`: a copy of a hit the trims left
+    out is not served."""
+    hits = [h for h in knowledge.get("results") or () if isinstance(h, dict)]
+    folded: Counter[str] = Counter(alt["why"] for h in hits for alt in h.get("alternates") or ())
+    if folded:
+        knowledge["dedupe_collapsed"] = dict(folded)
+    else:
+        knowledge.pop("dedupe_collapsed", None)
+    by_ref: Mapping[str, int] = result.documents_folded if result is not None else {}
+    documents = sum(by_ref.get(str(h.get("ref")), 0) for h in hits)
+    metrics.record_search_collapsed({**folded, "document": documents})
 
 
 def _note_marks_of_served(knowledge: dict[str, Any]) -> None:

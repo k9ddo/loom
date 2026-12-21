@@ -1347,6 +1347,15 @@ def test_a_bots_promoted_rule_serves_only_that_bot() -> None:
     assert serves_agent(["agent:support-bot", "runbook"], "sales-bot")
 
 
+def test_only_a_bots_promoted_rule_serves_some_agents_alone() -> None:
+    from server.memory.domain.assistant_rules import serves_every_agent
+
+    assert not serves_every_agent(["source-kind:assistant_turn", "agent:support-bot"])
+    assert serves_every_agent(["promoted-from-learning", "source-kind:assistant_turn"])
+    assert serves_every_agent(["agent:support-bot", "runbook"])
+    assert serves_every_agent([])
+
+
 @pytest.mark.asyncio
 async def test_other_bots_rules_ranked_first_leave_the_knowledge_section_full(
     monkeypatch: pytest.MonkeyPatch,

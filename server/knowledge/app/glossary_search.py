@@ -39,7 +39,7 @@ from server.knowledge.api.models_knowledge import (
 )
 from server.knowledge.app import bm25 as knowledge_bm25
 from server.knowledge.app import gaps as gaps_app
-from server.knowledge.app import source_publication
+from server.knowledge.app import hit_copies, source_publication
 from server.knowledge.app.knowledge_search import resolve_search, run_checked_search
 from server.knowledge.app.readable import readable_namespaces
 from server.knowledge.app.source_access import prepare
@@ -222,13 +222,14 @@ def _answered(
     glossary = GlossaryResult(status=status, definitions=receipts or [])
     if results is None:
         return output.model_copy(update={"glossary": glossary})
-    # The note speaks of the hits served: an added passage may name code, a dropped one
-    # may have been the only one that did.
+    # The note and the copies' count speak of the hits served: an added passage may name
+    # code or hold copies, a dropped one may have been the only one that did.
     answer = output.model_copy(
         update={
             "results": results,
             "glossary": glossary,
             "code_note": mark_notes.once_per_reply(results),
+            "dedupe_collapsed": hit_copies.folds(results),
         }
     )
     if notes is not None:

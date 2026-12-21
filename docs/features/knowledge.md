@@ -4201,24 +4201,32 @@ One passage can sit at several addresses: a page two sources synced, a mirrored 
 beside a namespace's own, a document and the one that replaces it. With `dedupe: true` a
 search serves it once. Two hits are copies when:
 
-- their chunk texts are equal (`same_text`);
+- their chunk texts are equal (`same_text`), compared as Loom deduplicates documents:
+  Unicode-normalized, each run of whitespace as one space and none at the ends. A chunk
+  with no text is no copy;
 - their `source_link`s are equal at the same chunk of two documents (`same_link`). Links
   compare with the host in lower case and without a fragment or a trailing slash;
 - one hit's document replaces the other's by a live link
-  ([replaces and renames](./living-documents.md#replaces-and-renames)): the replaced hit
-  folds into the replacing document's best-ranked hit (`replaced`).
+  ([replaces and renames](./living-documents.md#replaces-and-renames)): the replaced hit,
+  with each copy of its text or link, folds into the replacing document's best-ranked hit
+  (`replaced`). A passage folds into one replacing document, its first replaced copy's.
 
-The hit kept is the one not replaced, then the one whose source has the higher
-[authority](#source-cards), then the one its source changed last, then the better ranked.
-It is served at the best place among its copies and lists the others in `alternates`, in
+The hit kept is one whose passage no other hit replaces, then one not replaced itself,
+then the one whose source has the higher [authority](#source-cards), then the one its
+source changed last, then the better ranked. It is served at the best place among its
+copies, with that copy's ranking (`similarity`, `distance`, `score`, `lexical_score`,
+`matched_by`, `rerank_score`, `ranked_by`), and lists the others in `alternates`, in
 rank order, each with its `ref`, `namespace`, `source_uri`, `title`, `synced_from` and
-`why`. The answer's `dedupe_collapsed` counts the folded hits by `why`, and is absent
-when none folded.
+`why`. The answer's `dedupe_collapsed` counts the alternates of the hits it serves by
+`why`, and is absent when none has one.
 
 - **Only what the caller reads.** A copy in a namespace or a mirror the caller does not
   read was never a hit, so it is neither an alternate nor counted.
-- **Order by date.** Under `order: "recent"` the newest copy stays in its place and a
-  replaced document folds into nothing, so the order and its cursor hold.
+- **Order by date.** Under `order: "recent"` copies fold within a page: the newest copy
+  stays in its place, a replaced document folds into nothing, and a copy on a later
+  page is served there, so the order and its cursor hold.
+- **Rules for one agent.** A rule promoted for some agents alone is no copy of another
+  hit: `search.query`'s agent filter would leave its copies out with it.
 - **Creation dates.** Under `date: "created"`, a hit whose document records no creation
   time is no copy of another; it is left out as [filtering by date](#filtering-by-date)
   says.
@@ -4238,10 +4246,11 @@ The legs ask for three times `top_k` rows when any of these applies, and one mor
 for each ref `exclude` names, so the page still fills when copies fold. A
 [parked page](../reference/read-envelope.md#parked-continuation) of the answer reads each
 hit's alternates again under the caller's access then: a copy the caller no longer reads,
-or whose passage is gone, is left out of `alternates`. Each fold and collapse counts in
-`loom.search.collapsed_total` by reason. A server a release behind names `exclude` and
-`collapse_documents` in `ignored_args` and serves copies unfolded, as `dedupe: false`
-does ([rolling upgrades](../architecture/rolling-upgrades.md)).
+or whose passage is gone, is left out of `alternates`. The copies and passages folded
+into the hits an answer serves count in `loom.search.collapsed_total` by reason. A
+server a release behind names `exclude` and `collapse_documents` in `ignored_args` and
+serves copies unfolded, as `dedupe: false` does
+([rolling upgrades](../architecture/rolling-upgrades.md)).
 
 ```bash
 loom call knowledge.search query="deploy window" dedupe:=true exclude:='["doc:3f9a0c2e7b1d4a55c0e1f2a3"]'

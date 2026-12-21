@@ -32,7 +32,7 @@ class FoldItem:
     position: int  # the hit's index in the served order
     document: Document
     chunk: int
-    digest: str  # the chunk text's SHA-256
+    digest: str  # `sha256_document_text` of the chunk text; '' for none, which equals no other
     link: str  # `canonical_link` of the document's link at its source; '' for none
     replaced_by: Document | None  # the document among the items that replaces this one
     authority: int  # AUTHORITY_RANK of the source's grade
@@ -64,14 +64,18 @@ def canonical_link(link: object) -> str:
 
 def fold(items: Sequence[FoldItem]) -> list[Group]:
     """The groups of copies among `items`, given in served order, by their best position;
-    an item that is no copy is in none. Two items join when their chunk texts are equal
-    (`same_text`), when their links are equal at the same chunk and the link names two
-    documents (`same_link`), or when one's document replaces the other's (`replaced`: the
-    replaced item joins the replacing document's first item). A copy is named with the
-    first rule that joined it. The keeper is the item not replaced, then of the higher
+    an item that is no copy is in none.
+
+    Two items are copies of one passage when their chunk texts are equal (`same_text`; an
+    item with no text is no copy by it), or when their links are equal at the same chunk
+    and the link names two documents (`same_link`); a copy is named with the first rule
+    that joined it. A passage another item's document replaces (the `replaced_by` of one
+    of its copies) joins that document's first item, and each of its copies is named
+    `replaced`; a passage joins one replacer, its first replaced copy's. The keeper is an
+    item whose passage is not replaced, then one not replaced itself, then the higher
     authority, then the fresher, then the earlier."""
     parent = list(range(len(items)))
-    # Each joined item's first rule; every item of a group has one.
+    # Each joined item's first rule; every item of a group but its keeper has one.
     why: dict[int, FoldReason] = {}
 
     def root(i: int) -> int:
@@ -80,46 +84,68 @@ def fold(items: Sequence[FoldItem]) -> list[Group]:
             i = parent[i]
         return i
 
-    def join(a: int, b: int, reason: FoldReason) -> None:
+    def join(a: int, b: int) -> bool:
         ra, rb = root(a), root(b)
-        if ra != rb:
-            parent[max(ra, rb)] = min(ra, rb)
-            why.setdefault(a, reason)
-            why.setdefault(b, reason)
+        if ra == rb:
+            return False
+        parent[max(ra, rb)] = min(ra, rb)
+        return True
+
+    def copies(same: list[int], reason: FoldReason) -> None:
+        for i in same[1:]:
+            if join(same[0], i):
+                why.setdefault(same[0], reason)
+                why.setdefault(i, reason)
 
     texts: dict[str, list[int]] = defaultdict(list)
     links: dict[tuple[str, int], list[int]] = defaultdict(list)
     first_of: dict[Document, int] = {}
     for i, item in enumerate(items):
-        texts[item.digest].append(i)
+        if item.digest:
+            texts[item.digest].append(i)
         if item.link:
             links[(item.link, item.chunk)].append(i)
         first_of.setdefault(item.document, i)
     for same in texts.values():
-        for i in same[1:]:
-            join(same[0], i, "same_text")
+        copies(same, "same_text")
     for same in links.values():
         if len({items[i].document for i in same}) > 1:
-            for i in same[1:]:
-                join(same[0], i, "same_link")
+            copies(same, "same_link")
+    # The passage of each item, by text and link alone, and the passages that joined a
+    # replacer: each joins one, so a group holds at most one passage not replaced, the
+    # keeper's when it holds one.
+    passage = [root(i) for i in range(len(items))]
+    replaced: set[int] = set()
     for i, item in enumerate(items):
-        replacer = first_of.get(item.replaced_by) if item.replaced_by is not None else None
-        if replacer is not None and item.replaced_by != item.document:
-            join(i, replacer, "replaced")
+        by = item.replaced_by
+        replacer = first_of.get(by) if by is not None and by != item.document else None
+        if replacer is None or passage[i] in replaced or passage[replacer] == passage[i]:
+            continue
+        replaced.add(passage[i])
+        join(i, replacer)
     members: dict[int, list[int]] = defaultdict(list)
     for i in range(len(items)):
         members[root(i)].append(i)
-    groups = [_group(items, joined, why) for joined in members.values() if len(joined) > 1]
+        if passage[i] in replaced:
+            why[i] = "replaced"
+
+    def rank(i: int) -> tuple[bool, bool, int, float, int]:
+        item = items[i]
+        fresh = item.fresh_at.timestamp() if item.fresh_at is not None else float("-inf")
+        outdated = passage[i] in replaced
+        return (outdated, item.replaced_by is not None, -item.authority, -fresh, item.position)
+
+    groups = [
+        _group(items, joined, min(joined, key=rank), why)
+        for joined in members.values()
+        if len(joined) > 1
+    ]
     return sorted(groups, key=lambda g: g.at)
 
 
-def _group(items: Sequence[FoldItem], joined: list[int], why: Mapping[int, FoldReason]) -> Group:
-    def rank(i: int) -> tuple[bool, int, float, int]:
-        item = items[i]
-        fresh = item.fresh_at.timestamp() if item.fresh_at is not None else float("-inf")
-        return (item.replaced_by is not None, -item.authority, -fresh, item.position)
-
-    keeper = min(joined, key=rank)
+def _group(
+    items: Sequence[FoldItem], joined: list[int], keeper: int, why: Mapping[int, FoldReason]
+) -> Group:
     others = sorted((items[i].position, why[i]) for i in joined if i != keeper)
     return Group(
         keeper=items[keeper].position,

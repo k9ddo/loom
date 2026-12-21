@@ -17,6 +17,7 @@ from server.knowledge.api.models_knowledge import (
 )
 from server.knowledge.app import hit_copies, knowledge_search
 from server.knowledge.domain.lifecycle import LifecycleMap
+from server.knowledge.domain.search_cursor import PageEdge
 from server.observability import metrics
 
 LINK = "https://wiki.example.com/handbook/deploys"
@@ -38,12 +39,13 @@ def _hit(
     source: str = "",
     modified: str | None = None,
     created: str | None = "2026-01-01T00:00:00Z",
+    tags: list[str] | None = None,
 ) -> _SearchHit:
     return _SearchHit(
         source_uri=uri,
         chunk_idx=chunk,
         content=content,
-        tags=[],
+        tags=tags or [],
         distance=0.1,
         similarity=0.9,
         namespace=namespace,
@@ -63,10 +65,11 @@ def _serve(
     lifecycles: LifecycleMap | None = None,
     **fields: Any,
 ) -> tuple[list[_SearchHit], dict[str, int]]:
-    served, folded = hit_copies.serve(
+    """The hits served and the folds they show (`dedupe_collapsed`)."""
+    served = hit_copies.serve(
         _input(**fields), hits, replaced=replaced or {}, lifecycles=lifecycles
     )
-    return served, dict(folded)
+    return served, dict(hit_copies.folds(served))
 
 
 def _uris(hits: list[_SearchHit]) -> list[str]:
@@ -173,7 +176,7 @@ def test_in_an_order_by_date_the_first_copy_stays_and_nothing_is_replaced() -> N
 
 def test_a_hit_that_takes_no_part_is_no_copy() -> None:
     hits = [_hit("a", "Same.", created=None), _hit("b", "Same.")]
-    served, folded = hit_copies.serve(
+    served = hit_copies.serve(
         _input(dedupe=True),
         hits,
         replaced={},
@@ -181,7 +184,70 @@ def test_a_hit_that_takes_no_part_is_no_copy() -> None:
         takes_part=lambda h: h.created_at is not None,
     )
     assert _uris(served) == ["a", "b"]
-    assert folded == {}
+    assert hit_copies.folds(served) == {}
+
+
+def test_a_rule_promoted_for_one_agent_is_no_copy() -> None:
+    # Fails when one bot's rule and another's, of one text, fold into one hit: the agent
+    # filter after the search would then drop the other bot's rule with the first.
+    rule = ["source-kind:assistant_turn"]
+    served, folded = _serve(
+        [
+            _hit("rule-a", "Answer in English.", tags=[*rule, "agent:a"]),
+            _hit("rule-b", "Answer in English.", tags=[*rule, "agent:b"]),
+            _hit("rule-all", "Answer in English.", tags=rule),
+            _hit("page", "Answer in English."),
+        ],
+        dedupe=True,
+    )
+    assert _uris(served) == ["rule-a", "rule-b", "rule-all"]
+    assert folded == {"same_text": 1}
+
+
+def test_whitespace_alone_does_not_tell_two_copies_apart() -> None:
+    # Two syncs of one page that differ in line endings, spacing or Unicode form fold;
+    # chunks with no text fold into nothing.
+    served, folded = _serve(
+        [
+            _hit("a", "Deploys run\r\non  Tuesdays. "),
+            _hit("b", "Deploys run on Tuesdays."),
+            _hit("c", "Deploys\u00a0run on Tuesdays."),
+            _hit("d", ""),
+            _hit("e", "  \n"),
+            _hit("f", ""),
+        ],
+        dedupe=True,
+    )
+    assert _uris(served) == ["a", "d", "e", "f"]
+    assert folded == {"same_text": 2}
+
+
+def test_the_kept_copy_takes_the_ranking_of_the_place_it_is_served_in() -> None:
+    # Fails when the hit kept keeps its own lower ranking in the best copy's place: the
+    # similarity floor and the literal block after the fold would judge the passage by it.
+    old = _hit("old", "Deploys need two approvals.")
+    old.similarity, old.distance, old.score, old.lexical_score = 0.62, 0.38, 0.9, 4.0
+    old.matched_by, old.rerank_score, old.ranked_by = ["literal", "meaning"], 0.8, "rerank:x"
+    new = _hit("new", "Approvals are listed on the release page.")
+    new.similarity, new.matched_by = 0.18, ["words"]
+    served, _ = _serve(
+        [old, _hit("other", "Other."), new],
+        replaced={("team", "old"): ("team", "new")},
+        dedupe=True,
+    )
+    [kept, _other] = served
+    assert kept.source_uri == "new" and kept.content.startswith("Approvals")
+    assert (kept.similarity, kept.distance, kept.score, kept.lexical_score) == (
+        0.62,
+        0.38,
+        0.9,
+        4.0,
+    )
+    assert (kept.matched_by, kept.rerank_score, kept.ranked_by) == (
+        ["literal", "meaning"],
+        0.8,
+        "rerank:x",
+    )
 
 
 def test_a_seen_hit_and_a_seen_copy_do_not_come_back() -> None:
@@ -190,7 +256,8 @@ def test_a_seen_hit_and_a_seen_copy_do_not_come_back() -> None:
     seen = [hit_ref("team", "b", 0, 1), hit_ref("team", "d", 0, 1)]
     served, folded = _serve(hits, dedupe=True, exclude=seen)
     assert _uris(served) == ["c"]
-    assert folded == {"same_text": 1}
+    # The copy folded into a hit left out is not served, so it is not counted.
+    assert folded == {}
 
 
 def test_exclude_without_dedupe_drops_only_the_seen_hit() -> None:
@@ -213,15 +280,139 @@ def test_one_hit_per_document_counts_the_rest_on_it() -> None:
         ("team", "b", 0),
         ("other", "a", 0),
     ]
+    assert [h._documents_folded for h in served] == [1, 0, 0]
     assert folded == {}
 
 
-def test_each_fold_and_collapse_is_counted_by_why(monkeypatch: pytest.MonkeyPatch) -> None:
-    counted: list[tuple[str, int]] = []
-    monkeypatch.setattr(metrics, "record_search_collapsed", lambda r, n: counted.append((r, n)))
-    hits = [_hit("a", "Same."), _hit("b", "Same."), _hit("c", "one"), _hit("c", "two", chunk=1)]
-    _serve(hits, dedupe=True, collapse_documents=True)
-    assert sorted(counted) == [("document", 1), ("same_text", 1)]
+def test_the_folds_counted_are_those_of_the_hits_served(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Fails when a fold or a collapse past the page is counted, or one served is not.
+    counted: list[dict[str, int]] = []
+    monkeypatch.setattr(metrics, "record_search_collapsed", lambda folded: counted.append(folded))
+    hits = [
+        _hit("a", "Same."),
+        _hit("b", "Same."),
+        _hit("c", "one"),
+        _hit("c", "two", chunk=1),
+        _hit("d", "Past the page."),
+        _hit("e", "Past the page."),
+        _hit("f", "three"),
+        _hit("f", "four", chunk=1),
+    ]
+    served, _ = _serve(hits, dedupe=True, collapse_documents=True)
+    hit_copies.record_folds(served[:2])
+    assert counted == [{"same_text": 1, "document": 1}]
+
+
+def _renderer(**fields: Any) -> Any:
+    """A renderer of a search of `fields`, for its page alone."""
+    return knowledge_search._SearchRenderer(
+        input=_input(**fields),
+        embedder=None,  # type: ignore[arg-type]
+        query_vec=[],
+        endpoint="",
+        pool=0,
+        skipped=[],
+        marked=False,
+        document_fields=True,
+    )
+
+
+def test_a_ranked_page_folds_over_the_head_and_counts_its_own_folds() -> None:
+    # Fails when a fold past the page is counted in the page's `dedupe_collapsed`, or a
+    # copy past the page is served on it.
+    hits = [
+        _hit("a", "A."),
+        _hit("b", "B."),
+        _hit("c", "C."),
+        _hit("a-copy", "A."),
+        _hit("d", "D."),
+        _hit("c-copy", "C."),
+    ]
+    top, cursor, _ = _renderer(dedupe=True, top_k=2)._served_page(hits, PageEdge(), {}, None)
+    assert (_uris(top), cursor) == (["a", "b"], None)
+    assert [alt.source_uri for alt in top[0].alternates] == ["a-copy"]
+    assert hit_copies.folds(top) == {"same_text": 1}
+
+
+def test_a_page_by_date_folds_within_itself_and_leaves_a_later_copy_to_its_page() -> None:
+    # Fails when a copy past the cursor is folded into this page: the next page, which
+    # reads past the cursor, would serve it again as its own hit.
+    def dated(uri: str, content: str, day: int) -> _SearchHit:
+        hit = _hit(uri, content)
+        hit._dated_at = datetime(2026, 1, day, tzinfo=UTC)
+        return hit
+
+    def page(top_k: int, **fields: Any) -> tuple[list[_SearchHit], str | None]:
+        hits = [dated("a", "Same.", 9), dated("b", "Other.", 8), dated("c", "Same.", 7)]
+        renderer = _renderer(dedupe=True, order="recent", top_k=top_k, **fields)
+        top, cursor, _ = renderer._served_page(hits, PageEdge(), {}, None)
+        return top, cursor
+
+    top, cursor = page(2)
+    assert _uris(top) == ["a", "b"] and not top[0].alternates and cursor is not None
+    top, cursor = page(3)
+    assert (_uris(top), cursor) == (["a", "b"], None)
+    assert [alt.source_uri for alt in top[0].alternates] == ["c"]
+    # A seen hit leaves its place to the next before the cut.
+    top, _ = page(2, exclude=[hit_ref("team", "a", 0, 1)])
+    assert _uris(top) == ["b", "c"]
+
+
+async def test_a_replaced_pair_under_the_floor_is_served_once_by_the_unified_search() -> None:
+    # Fails when the replacing document, kept in the old one's place, is judged by its
+    # own lower similarity: `search.query`'s floor would drop the passage the search
+    # ranked first, which the old document served before copies folded.
+    from server.memory.app.loom_search import fanout
+    from tests.unit._search_plan import knowledge_plan
+
+    old = _hit("old", "Deploys need two approvals.")
+    old.similarity, old.matched_by = 0.62, ["meaning"]
+    new = _hit("new", "Approvals are listed on the release page.")
+    new.similarity, new.matched_by = 0.18, ["meaning"]
+    other = [_hit("other", "One.", chunk=0), _hit("other", "Two.", chunk=1)]
+    served = hit_copies.serve(
+        _input(dedupe=True, collapse_documents=True),
+        [old, *other, new],
+        replaced={("team", "old"): ("team", "new")},
+        lifecycles=None,
+    )
+    first = KnowledgeSearchOutput(results=served, embedding_model="m")
+
+    async def unwidened(k: int) -> Any:
+        raise AssertionError("no hit asks for a wider search")
+
+    got = await fanout._filtered_knowledge(first, unwidened, knowledge_plan(), 5)
+    assert [h["source_uri"] for h in got.section["results"]] == ["new", "other"]
+    assert "below_floor_dropped" not in got.section
+    # The passages one hit per document folded, by ref, for the answer's count.
+    assert got.documents_folded == {other[0].ref: 1}
+
+
+def test_the_unified_search_counts_the_folds_of_the_hits_it_serves(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Fails when a copy of a hit the trims after the search left out is counted, or the
+    # passages folded into a served hit by document are not.
+    from server.core.read_envelope import LegCoverage
+    from server.memory.app.loom_search import fanout
+    from server.memory.app.loom_search.sections import SectionResult
+
+    counted: list[dict[str, int]] = []
+    monkeypatch.setattr(metrics, "record_search_collapsed", counted.append)
+    knowledge: dict[str, Any] = {
+        "results": [{"ref": "doc:a", "alternates": [{"why": "same_text"}]}, {"ref": "doc:b"}],
+        "dedupe_collapsed": {"same_text": 3, "replaced": 1},
+    }
+    leg = LegCoverage(leg="knowledge", state="searched")
+    result = SectionResult(
+        "knowledge", knowledge, leg, documents_folded={"doc:b": 2, "doc:trimmed": 4}
+    )
+    fanout._note_folds_of_served(knowledge, result)
+    assert knowledge["dedupe_collapsed"] == {"same_text": 1}
+    assert counted == [{"same_text": 1, "document": 2}]
+    unfolded: dict[str, Any] = {"results": [{"ref": "doc:b"}], "dedupe_collapsed": {"same_text": 1}}
+    fanout._note_folds_of_served(unfolded, None)
+    assert "dedupe_collapsed" not in unfolded
 
 
 def test_the_page_fills_when_every_passage_has_two_copies() -> None:

@@ -149,9 +149,10 @@ async def build_plan(
     repo_namespace = await repo_namespace_in_scope(input.org)
     narrowed = request_scope().narrowed
     filters = plan_filters(input)
+    seen = seen_refs(input.exclude)
     # Refused here, before any section reads, alike for a name that does not exist and
     # one the caller cannot read.
-    know_input = knowledge_input(input, namespace_scope, cursor=cursor)
+    know_input = knowledge_input(input, namespace_scope, cursor=cursor, exclude=seen.documents)
     selection = await resolve_selection(know_input) if sourced else None
     # The knowledge section searches the sources resolved here.
     know_input._selection = selection
@@ -207,7 +208,7 @@ async def build_plan(
         listing=listing,
         order_applied=order_applied,
         selection=selection,
-        exclude=seen_refs(input.exclude),
+        exclude=seen,
     )
 
 
@@ -242,10 +243,12 @@ def knowledge_input(
     namespace_scope: Literal["this", "all_mine"],
     *,
     cursor: str | None = None,
+    exclude: Sequence[str] = (),
 ) -> KnowledgeSearchInput:
     """The `knowledge.search` input the knowledge section of `input` searches with, over
-    `namespace_scope`, in the order `input` is served in, from `cursor` when given; a
-    parked page reads its document refs under the same filters."""
+    `namespace_scope`, in the order `input` is served in, from `cursor` when given,
+    leaving out the document hit refs `exclude` (`seen_refs`); a parked page reads its
+    document refs under the same filters."""
     from server.knowledge.api.models_knowledge import KnowledgeSearchInput
 
     return KnowledgeSearchInput(
@@ -271,7 +274,7 @@ def knowledge_input(
         date=input.date,
         order=served_order(input)[0],
         cursor=cursor,
-        exclude=list(seen_refs(input.exclude).documents),
+        exclude=list(exclude),
         dedupe=input.dedupe,
         collapse_documents=input.collapse_documents,
     )

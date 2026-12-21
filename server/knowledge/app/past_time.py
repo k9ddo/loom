@@ -569,7 +569,7 @@ async def search_past(input: KnowledgeSearchInput) -> KnowledgeSearchOutput:
             if input.collapse_sections:
                 results = live._collapse_by_section(results)
             # No document row is read before the cut: only the same text folds.
-            results, folded = hit_copies.serve(
+            results = hit_copies.serve(
                 input, live.noise_last(results), replaced={}, lifecycles=None
             )
             top = results[: input.top_k]
@@ -594,7 +594,7 @@ async def search_past(input: KnowledgeSearchInput) -> KnowledgeSearchOutput:
                 lexical_methods=lexical.lexical_methods(),
                 tie_shortlisted_legs=lexical.tie_shortlisted_legs(),
                 coverage=await _coverage(org, ns, asked, found),
-                dedupe_collapsed=folded,
+                dedupe_collapsed=hit_copies.folds(top),
             )
 
 

@@ -215,8 +215,8 @@ An issue can be a tracker record and a document at once: the document's `source_
 general tracker match (`mode="search"`) has the `url` of a knowledge hit the answer serves, the tracker row is left out
 and the knowledge hit stays. The hit carries the passage that matched, the link and the source date; the tracker row
 carries the kind, number, title, state and link, so the issue's open or closed state is not in the answer unless the
-passage says it. The two links are compared without a fragment and without a trailing slash, so a link to one comment
-of an issue names the issue.
+passage says it. The two links are compared with the host in lower case, without a fragment and without a trailing
+slash, so a link to one comment of an issue names the issue.
 
 - `tracker.duplicate_dropped` counts the rows left out and is absent when there are none. The section is not refilled:
   it can hold fewer than `top_k` rows, or none, and the text summary lists the rows that remain.
@@ -230,9 +230,11 @@ of an issue names the issue.
 
 The knowledge section serves each passage once (`dedupe`, on by default here and off on `knowledge.search`): copies of
 one text, of one link at the same chunk, or of a document another hit's document replaces fold into one hit that lists
-the others in `alternates`, and `knowledge.dedupe_collapsed` counts them by `why`. `collapse_documents: true` keeps
-one hit per document. A replaced document whose replacement is among the hits folds into it instead of ranking below
-it ([copies, seen hits and one hit per document](./knowledge.md#copies-seen-hits-and-one-hit-per-document)).
+the others in `alternates`, and `knowledge.dedupe_collapsed` counts the alternates of the hits the section serves, by
+`why`. `collapse_documents: true` keeps one hit per document. A replaced document whose replacement is among the hits
+folds into it instead of ranking below it. The hit kept takes the place and the ranking of the best-ranked copy, so the
+similarity floor and the literal matches that lead judge the passage as the search ranked it
+([copies, seen hits and one hit per document](./knowledge.md#copies-seen-hits-and-one-hit-per-document)).
 
 `exclude` names refs the caller has already seen, at most `search_exclude_max` (200 by default), and each goes to the
 section that serves it:
