@@ -287,6 +287,7 @@ def _records_held(receipt: Receipt) -> set[endpoint_posture.RecordKind | Literal
 
 # The arguments that name what a call reaches: a model turn may send only a value the
 # question's own plan sent, so text a tool returned cannot point a call elsewhere.
+# `planned_addresses` also admits the answer's own `org` and `namespace`, and no other.
 _ADDRESS_ARGS: Final = ("operation", "spec", "endpoint", "url")
 
 

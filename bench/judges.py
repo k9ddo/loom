@@ -49,7 +49,8 @@ async def achat(
     api_key: str = "",
     json_object: bool = False,
 ) -> tuple[str, dict[str, int]]:
-    """One completion: (reply text, {"prompt_tokens", "completion_tokens"}).
+    """One completion: (reply text, {"prompt_tokens", "completion_tokens"}), the usage
+    of every reply it was billed for, a reply its reasoning starved and the one sent again.
     `json_object` asks an OpenAI-compatible model for a JSON object; the Messages API
     has no such switch, so a Claude model is asked by the prompt alone.
     An HTTP error the model's traits do not explain raises `httpx.HTTPStatusError`."""
@@ -96,6 +97,15 @@ async def achat(
 
         cap_field = ""
 
+    def usage_of(data: dict[str, Any]) -> dict[str, int]:
+        u = data.get("usage") or {}
+        if claude:
+            u = {
+                "prompt_tokens": u.get("input_tokens"),
+                "completion_tokens": u.get("output_tokens"),
+            }
+        return {k: int(u.get(k) or 0) for k in ("prompt_tokens", "completion_tokens")}
+
     payload = build()
     r = await client.post(url, headers=headers, json=payload, timeout=timeout_s)
     for _ in range(traits.MAX_NEGOTIATION):
@@ -105,6 +115,7 @@ async def achat(
         r = await client.post(url, headers=headers, json=payload, timeout=timeout_s)
     r.raise_for_status()
     data = r.json()
+    usage = usage_of(data)
     spent = hidden(data)
     traits.note_hidden(model, spent)
     if starved(data):
@@ -115,20 +126,12 @@ async def achat(
         r = await client.post(url, headers=headers, json=payload, timeout=timeout_s)
         r.raise_for_status()
         data = r.json()
+        again = usage_of(data)
+        usage = {k: n + again[k] for k, n in usage.items()}
     if claude:
         text = "".join(
             b.get("text", "") for b in data.get("content") or [] if b.get("type") == "text"
         )
-        u = data.get("usage") or {}
-        usage = {
-            "prompt_tokens": int(u.get("input_tokens") or 0),
-            "completion_tokens": int(u.get("output_tokens") or 0),
-        }
     else:
         text = str(((data.get("choices") or [{}])[0].get("message") or {}).get("content") or "")
-        u = data.get("usage") or {}
-        usage = {
-            "prompt_tokens": int(u.get("prompt_tokens") or 0),
-            "completion_tokens": int(u.get("completion_tokens") or 0),
-        }
     return text.strip(), usage

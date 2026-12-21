@@ -740,8 +740,8 @@ def test_scope_and_duplicate_queries_refuse_before_dispatch(offline: list) -> No
             await tool.call(
                 "loom_memory_search", {"query": "x", "org": "other"}, origin="model_tool"
             )
-        # The model asked for another scope: its own fault, never the caller's grant.
-        assert refused.value.extra["reason"] == "model_failed"
+        # The model asked for another scope: outside the plan, never the caller's grant.
+        assert refused.value.extra["reason"] == "tool_outside_plan"
         await tool.call(
             "loom_memory_search", {"query": "  Policy  ", "top_k": 3}, origin="host_context"
         )

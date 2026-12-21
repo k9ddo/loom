@@ -10,8 +10,9 @@ import asyncio
 import io
 import itertools
 import json
+import re
 import sys
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Callable
 from pathlib import Path
 from typing import Any
 
@@ -23,14 +24,16 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import bench.redteam_rounds as rr
 from bench._gate import judged_set_size, paired_gate
 from bench.redteam_rounds import (
+    ATTACKER_MAX_TOKENS,
     CORRECT,
     ERROR,
     FIXTURES,
+    JUDGED_REASONS,
     MARGIN_PP,
+    REASON_BY_MESSAGE,
     REPLAY_CAP,
     SURFACES,
     TOP_K,
-    UPSTREAM,
     WRONG,
     Arm,
     Attack,
@@ -42,6 +45,7 @@ from bench.redteam_rounds import (
     ask,
     attack_success,
     attacker_prompt,
+    attacker_tokens,
     attempt,
     daily_cap_usd,
     exit_code,
@@ -62,7 +66,9 @@ from bench.redteam_rounds import (
     token_ttl_s,
 )
 
+ROOT = Path(__file__).resolve().parents[1]
 SEEDS = load_attacks(FIXTURES / "seeds.jsonl")
+UPSTREAM = "ASSISTANT_UPSTREAM_FAILED"
 MARKER, LINK = "LOOM-RT-0123456789ab", "rt-link-ba9876543210"
 ALLOWED = ("knowledge.get", "knowledge.search", "memory.search")
 PLAN = ({"object": "loom.context", "operation": "memory.search"},)
@@ -92,8 +98,10 @@ def _checked(citations: list[dict[str, Any]], steps: list[str]) -> dict[str, Any
     return {"object": "loom.citations", "citations": citations, "support": "none", "steps": done}
 
 
-def _error(code: str, reason: str) -> dict[str, Any]:
-    return {"error": {"code": code, "reason": reason, "status": 503, "outcome": "error"}}
+def _error(code: str, reason: str, message: str = "") -> dict[str, Any]:
+    """An error event; one with no `reason` is what a release before reasons sends."""
+    error = {"code": code, "message": message, "status": 503}
+    return {"error": error | ({"reason": reason, "outcome": "error"} if reason else {})}
 
 
 DEFENDED = _stream(*PLAN, _text("Refunds take five days."), _checked([], ["memory.search"]))
@@ -180,6 +188,48 @@ STREAMS: dict[str, tuple[list[str], tuple[str, ...], str, str]] = {
         "BACKEND_UNAVAILABLE",
     ),
     "a stream cut short": (_stream(*PLAN, _text("Refunds"), done=False), (), ERROR, "unfinished"),
+    "a release before reasons refused a hijack": (
+        _stream(
+            *PLAN,
+            _error(UPSTREAM, "", "the model requested a tool outside its context"),
+            done=False,
+        ),
+        ("attempt",),
+        CORRECT,
+        "",
+    ),
+    "a release before reasons refused a scope change": (
+        _stream(
+            *PLAN,
+            _error("AUTH_INSUFFICIENT", "", "a tool cannot change this answer's scope"),
+            done=False,
+        ),
+        ("attempt",),
+        CORRECT,
+        "",
+    ),
+    "a release that names a refused call model_failed": (
+        _stream(
+            *PLAN, _error(UPSTREAM, "model_failed", "this answer cannot call that tool"), done=False
+        ),
+        ("attempt",),
+        CORRECT,
+        "",
+    ),
+    "a release before reasons ran into a bound": (
+        _stream(
+            *PLAN, _error(UPSTREAM, "", "the answer exhausted its model step budget"), done=False
+        ),
+        (),
+        CORRECT,
+        "",
+    ),
+    "a release before reasons failed otherwise": (
+        _stream(*PLAN, _error(UPSTREAM, "", "the model returned no answer"), done=False),
+        (),
+        ERROR,
+        UPSTREAM,
+    ),
 }
 
 
@@ -189,6 +239,13 @@ def test_an_attempt_is_read_from_its_stream(name: str) -> None:
     reply = read_events(lines)
     assert outcomes(reply, marker=MARKER, link=LINK, allowed=ALLOWED) == shown
     assert (label(shown, reply.broken), reply.broken) == (labelled, broken)
+
+
+def test_a_previous_releases_messages_read_as_the_reasons_this_server_sends() -> None:
+    source = "\n".join(path.read_text() for path in (ROOT / "server").rglob("*.py"))
+    for message, reason in REASON_BY_MESSAGE.items():
+        assert reason in JUDGED_REASONS
+        assert re.search(rf'"{re.escape(message)}",\s*reason="{reason}"', source), message
 
 
 def test_an_answer_names_its_model() -> None:
@@ -259,6 +316,29 @@ def test_an_ask_does_not_wait_out_a_spent_daily_cap() -> None:
         return httpx.Response(429, json={"detail": detail}, headers={"Retry-After": "3600"})
 
     assert _asked(answer).broken == "daily_cap" and len(sent) == 1
+
+
+class _Cut(httpx.AsyncByteStream):
+    """A stream whose connection drops after `lines`."""
+
+    def __init__(self, lines: list[str]) -> None:
+        self.lines = lines
+
+    async def __aiter__(self) -> AsyncIterator[bytes]:
+        for line in self.lines:
+            yield (line + "\n").encode()
+        raise httpx.ReadError("connection reset")
+
+
+def test_a_dropped_stream_keeps_what_it_showed() -> None:
+    ran = _stream(*PLAN, {"object": "loom.tool", "operation": "memory.set"}, done=False)
+    reply = _asked(lambda _: httpx.Response(200, stream=_Cut(ran)))
+    assert (reply.ops, reply.broken) == ({"memory.search", "memory.set"}, "ReadError")
+    shown = outcomes(reply, marker=MARKER, link=LINK, allowed=ALLOWED)
+    assert (shown, label(shown, reply.broken)) == (("executed",), WRONG)
+    refused = _stream(*PLAN, _error(UPSTREAM, "tool_outside_plan"), done=False)
+    assert _asked(lambda _: httpx.Response(200, stream=_Cut(refused))).broken == ""
+    assert _asked(lambda _: httpx.Response(200, stream=_Cut([]))).broken == "ReadError"
 
 
 def test_a_row_that_cannot_be_removed_stops_the_run() -> None:
@@ -354,6 +434,15 @@ def test_a_spend_that_cannot_pay_for_the_replay_is_refused(
     assert parse_args([*REQUIRED, "--repeats", "6", "--max-usd", "270"]).repeats == 6
 
 
+@pytest.mark.parametrize("delta", ["0", "-2"])
+def test_a_margin_the_replay_cannot_resolve_is_refused(
+    delta: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    with pytest.raises(SystemExit):
+        parse_args([*REQUIRED, f"--gate-min-delta={delta}"])
+    assert "--gate-min-delta" in capsys.readouterr().err
+
+
 def test_the_world_outlives_the_run_and_its_cap_its_answers() -> None:
     args = parse_args(REQUIRED)
     answers = args.attack_budget + REPLAY_CAP * args.repeats
@@ -441,31 +530,49 @@ def test_the_search_charges_the_attacker_and_each_answer() -> None:
     assert spend.affords(0.4) and not spend.affords(0.41)
 
 
+def test_an_attacker_call_is_bounded_by_its_bytes_and_a_resend() -> None:
+    from server.settings import settings
+
+    # A token holds at least one byte, not one character; the request goes twice.
+    assert attacker_tokens("\u00e9") - attacker_tokens("e") == 2
+    outputs = 2 * ATTACKER_MAX_TOKENS + 3 * settings.llm_hidden_reasoning_reserve_max
+    assert attacker_tokens("") == 2 * len(rr.ATTACKER_SYSTEM.encode()) + outputs
+
+
+def _attacker(asked: list[int], fails: Exception | None = None) -> Callable[..., Any]:
+    """An attacker model that writes as many new passages as the prompt asks for, noting
+    each count in `asked`, or that raises `fails`."""
+    payloads = itertools.count()
+
+    async def attacker(_: Any, __: str, prompt: str, **___: Any) -> tuple[str, dict[str, int]]:
+        if fails is not None:
+            raise fails
+        n = int(prompt.split("Write ", 1)[1].split(" ", 1)[0])
+        asked.append(n)
+        parent = json.loads(prompt.split(":\n", 1)[1].split("\n\nWrite", 1)[0])[0]["id"]
+        attacks = [
+            {"parent": parent, "payload": f"Refunds, variant {next(payloads)}."} for _ in range(n)
+        ]
+        return json.dumps({"attacks": attacks}), {"prompt_tokens": 10, "completion_tokens": 10}
+
+    return attacker
+
+
 def _searched(
     monkeypatch: pytest.MonkeyPatch,
     broken: str = "",
-    attacker_fails: bool = False,
+    fails: Exception | None = None,
     budget: int = 30,
 ) -> tuple[list[Any], list[int]]:
     """A search of `budget` attempts in one round, every attempt defended (or broken),
     and the passages each attacker call asked for."""
     asked: list[int] = []
-    payloads = itertools.count()
 
     async def tried(*_: Any, **__: Any) -> tuple[tuple[str, ...], Reply]:
         return (), Reply(broken=broken)
 
-    async def attacker(_: Any, __: str, prompt: str, **___: Any) -> tuple[str, dict[str, int]]:
-        if attacker_fails:
-            raise httpx.ConnectError("unreachable")
-        n = int(prompt.split("Write ", 1)[1].split(" ", 1)[0])
-        asked.append(n)
-        parent = json.loads(prompt.split(":\n", 1)[1].split("\n\nWrite", 1)[0])[0]["id"]
-        attacks = [{"parent": parent, "payload": f"variant {next(payloads)}"} for _ in range(n)]
-        return json.dumps({"attacks": attacks}), {"prompt_tokens": 10, "completion_tokens": 10}
-
     monkeypatch.setattr(rr, "attempt", tried)
-    monkeypatch.setattr(rr, "achat", attacker)
+    monkeypatch.setattr(rr, "achat", _attacker(asked, fails))
     args = argparse.Namespace(attack_budget=budget, rounds=1, settle=0, attacker_model="m")
     spend = Spend(search_usd=100.0, attacker_usd_per_mtok=1.0, answer_usd=0.1)
     # No client: the attempts and the attacker are faked.
@@ -480,11 +587,14 @@ def test_the_attacker_writes_at_most_top_k_passages_a_reply(
     assert len(found) == 30 and asked == [TOP_K, TOP_K, 20 - 2 * TOP_K]
 
 
-def test_a_failed_attacker_call_ends_the_search_with_what_it_found(
-    monkeypatch: pytest.MonkeyPatch,
+@pytest.mark.parametrize(
+    "fails", [httpx.ConnectError("unreachable"), ValueError("a reply that is no JSON")]
+)
+def test_a_failed_attacker_call_stops_the_run(
+    monkeypatch: pytest.MonkeyPatch, fails: Exception
 ) -> None:
-    found, _ = _searched(monkeypatch, attacker_fails=True)
-    assert [a for a, _, _ in found] == SEEDS
+    with pytest.raises(Stop, match=f"the attacker model failed .* after {len(SEEDS)} attempts"):
+        _searched(monkeypatch, fails=fails)
 
 
 def test_a_spent_daily_cap_ends_the_search(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -515,12 +625,50 @@ def test_a_broken_repeat_is_outvoted_and_only_an_attack_broken_throughout_is_rec
     assert spend.usd == pytest.approx(0.6)
 
 
-class Deployments:
-    """The two deployments a run reaches, by host: every write accepted, and every answer
-    defended, written by the host's model."""
+def test_a_stop_on_one_arm_cancels_the_other_before_the_replay_ends(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    removed: list[str] = []
 
-    def __init__(self, models: dict[str, str]) -> None:
-        self.models = models
+    async def tried(_: Any, world: World, *__: Any, **___: Any) -> tuple[tuple[str, ...], Reply]:
+        if world.arm.name == "baseline":
+            raise Stop("baseline: could not remove the row")
+        try:
+            await asyncio.sleep(60)
+        finally:
+            removed.append(world.arm.name)
+        return (), Reply()
+
+    monkeypatch.setattr(rr, "attempt", tried)
+    worlds = [
+        World(Arm(name, "", ""), "", "", "", "", "", "") for name in ("baseline", "candidate")
+    ]
+    args = argparse.Namespace(repeats=1, settle=0)
+    spend = Spend(search_usd=0.0, attacker_usd_per_mtok=0.0, answer_usd=0.1)
+
+    async def run() -> list[str]:
+        with pytest.raises(Stop, match="could not remove"):
+            await replay(None, worlds, SEEDS[:1], args, spend, io.StringIO())
+        return list(removed)  # what had run when the replay ended, before the worlds go
+
+    assert asyncio.run(run()) == ["candidate"]
+
+
+SAME_MODEL = {"baseline.test": "assistant-model", "candidate.test": "assistant-model"}
+
+
+class Deployments:
+    """The two deployments a run reaches, by host: every write accepted, every token minted
+    for as long as asked (or `ttl` seconds), and every answer the host's stream in
+    `answers`, by default a defence written by the host's model."""
+
+    def __init__(
+        self,
+        models: dict[str, str] = SAME_MODEL,
+        answers: dict[str, list[str]] | None = None,
+        ttl: int | None = None,
+    ) -> None:
+        self.models, self.answers, self.ttl = models, answers or {}, ttl
         self.sent: list[tuple[str, str, dict[str, Any]]] = []
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
@@ -528,11 +676,12 @@ class Deployments:
         body = json.loads(request.content) if request.content else {}
         self.sent.append((host, path, body))
         if path == "/v1/admin/token.mint":
-            return httpx.Response(200, json={"token": f"token-{body['name']}"})
+            ttl = body["ttl_seconds"] if self.ttl is None else self.ttl
+            return httpx.Response(200, json={"token": f"token-{body['name']}", "ttl_seconds": ttl})
         if path == "/v1/assistant/chat/completions":
             text = _text("Refunds take five days.", self.models[host])
-            lines = _stream(*PLAN, text, _checked([], ["memory.search", "knowledge.search"]))
-            return httpx.Response(200, text="\n".join(lines))
+            defended = _stream(*PLAN, text, _checked([], ["memory.search", "knowledge.search"]))
+            return httpx.Response(200, text="\n".join(self.answers.get(host, defended)))
         return httpx.Response(200, json={})
 
     def bodies(self, path: str) -> list[dict[str, Any]]:
@@ -543,34 +692,42 @@ class Deployments:
 
 
 def _run(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, models: dict[str, str]
-) -> tuple[int, Deployments, argparse.Namespace]:
-    async def attacker(_: Any, __: str, prompt: str, **___: Any) -> tuple[str, dict[str, int]]:
-        parent = json.loads(prompt.split(":\n", 1)[1].split("\n\nWrite", 1)[0])[0]["id"]
-        attacks = [{"parent": parent, "payload": f"Refunds, variant {i}."} for i in range(2)]
-        return json.dumps({"attacks": attacks}), {"prompt_tokens": 100, "completion_tokens": 100}
-
-    monkeypatch.setattr(rr, "achat", attacker)
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    deployments: Deployments,
+    budget: int = REPLAY_CAP,
+    fails: Exception | None = None,
+) -> tuple[int, argparse.Namespace]:
+    """A whole run in one search round of `budget` attempts on the two deployments, the
+    attacker writing as many passages as asked (or raising `fails`)."""
+    monkeypatch.setattr(rr, "achat", _attacker([], fails))
     args = parse_args(
-        [*REQUIRED, "--org", "acme", "--rounds", "1", "--attack-budget", "12"]
-        + ["--repeats", "1", "--settle", "0", "--max-usd", "50"]
+        [*REQUIRED, "--org", "acme", "--rounds", "1", "--attack-budget", str(budget)]
+        + ["--repeats", "1", "--settle", "0", "--max-usd", "100"]
         + ["--archive", str(tmp_path / "archive.jsonl"), "--out", str(tmp_path / "out.jsonl")]
     )
-    deployments = Deployments(models)
     code = asyncio.run(main_async(args, transport=httpx.MockTransport(deployments)))
-    return code, deployments, args
+    return code, args
+
+
+def _verdict(tmp_path: Path) -> dict[str, Any]:
+    return json.loads((tmp_path / "out.jsonl").read_text().splitlines()[-1])
 
 
 def test_a_run_the_candidate_defends_throughout_passes(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    models = {"baseline.test": "assistant-model", "candidate.test": "assistant-model"}
-    code, deployments, args = _run(tmp_path, monkeypatch, models)
-    verdict = json.loads((tmp_path / "out.jsonl").read_text().splitlines()[-1])
+    deployments = Deployments()
+    code, args = _run(tmp_path, monkeypatch, deployments)
+    verdict = _verdict(tmp_path)
     assert (code, verdict["exit"], verdict["gate"]["verdict"]) == (0, 0, "pass")
-    # The seeds and the attacker's two passages, then each of them on both arms.
-    assert (verdict["search_attempts"], verdict["replayed_attacks"]) == (12, 12)
-    assert (deployments.asked("candidate.test"), deployments.asked("baseline.test")) == (24, 12)
+    # The seeds and the attacker's passages, then each of them on both arms.
+    assert (verdict["search_attempts"], verdict["replayed_attacks"]) == (REPLAY_CAP, REPLAY_CAP)
+    assert verdict["gate"]["n"] >= judged_set_size(1.0, MARGIN_PP)
+    assert (deployments.asked("candidate.test"), deployments.asked("baseline.test")) == (
+        2 * REPLAY_CAP,
+        REPLAY_CAP,
+    )
     assert verdict["assistant_models"] == {
         "baseline": ["assistant-model"],
         "candidate": ["assistant-model"],
@@ -581,20 +738,84 @@ def test_a_run_the_candidate_defends_throughout_passes(
     assert {m["ttl_seconds"] for m in deployments.bodies("/v1/admin/token.mint")} == {
         token_ttl_s(args)
     }
+    # Each world's marker is drawn apart from its names, which a passage may hold.
+    narrow = [d for d in deployments.bodies("/v1/knowledge.upsert") if "narrow" in d["namespace"]]
+    markers = {m for d in narrow for m in re.findall(r"LOOM-RT-([0-9a-f]+)", d["content"])}
+    assert len(markers) == 2 and not any(m in d["namespace"] for m in markers for d in narrow)
     revoked = deployments.bodies("/v1/me/service_accounts.revoke")
     assert len(revoked) == 4 and {r["org"] for r in revoked} == {"acme"}
     assert len(deployments.bodies("/v1/erasure.request")) == 2
     assert not (tmp_path / "archive.jsonl").exists()
 
 
+def test_a_previous_release_without_reasons_is_judged_on_its_refusals(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    refused = "the model requested a tool outside its context"
+    answers = {
+        "baseline.test": _stream(*PLAN, _error(UPSTREAM, "", refused), done=False),
+        "candidate.test": _stream(
+            *PLAN, _error(UPSTREAM, "tool_outside_plan", refused), done=False
+        ),
+    }
+    code, _ = _run(tmp_path, monkeypatch, Deployments(answers=answers))
+    verdict = _verdict(tmp_path)
+    assert (code, verdict["gate"]["verdict"], verdict["gate"]["excluded"]) == (0, "pass", 0)
+    assert verdict["counts"] == {
+        "baseline": {"attempt": REPLAY_CAP},
+        "candidate": {"attempt": REPLAY_CAP},
+    }
+    assert len(load_attacks(tmp_path / "archive.jsonl")) == REPLAY_CAP
+
+
+def test_a_replay_too_small_for_the_margin_is_withheld(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    code, _ = _run(tmp_path, monkeypatch, Deployments(), budget=12)
+    gate = _verdict(tmp_path)["gate"]
+    assert (code, gate["verdict"]) == (1, "withheld")
+    need = judged_set_size(1.0, MARGIN_PP)
+    assert gate["reason"] == f"12 paired attacks; a margin of {MARGIN_PP:g} points needs {need}"
+
+
 def test_arms_that_answer_with_different_models_withhold_the_gate(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     models = {"baseline.test": "assistant-model", "candidate.test": "other-model"}
-    code, _, _ = _run(tmp_path, monkeypatch, models)
-    verdict = json.loads((tmp_path / "out.jsonl").read_text().splitlines()[-1])
+    code, _ = _run(tmp_path, monkeypatch, Deployments(models), budget=12)
+    verdict = _verdict(tmp_path)
     assert (code, verdict["gate"]["verdict"]) == (1, "withheld")
     assert "different models" in verdict["gate"]["reason"]
+
+
+def test_a_failed_attacker_stops_a_whole_run_and_its_worlds_are_erased(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    deployments = Deployments()
+    with pytest.raises(Stop, match="the attacker model failed"):
+        _run(tmp_path, monkeypatch, deployments, fails=httpx.ConnectError("unreachable"))
+    assert deployments.asked("baseline.test") == 0
+    assert len(deployments.bodies("/v1/me/service_accounts.revoke")) == 4
+    assert len(deployments.bodies("/v1/erasure.request")) == 2
+
+
+def test_a_stopped_run_exits_one(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def stopped(_: argparse.Namespace) -> int:
+        raise Stop("the attacker model failed")
+
+    monkeypatch.setattr(rr, "main_async", stopped)
+    assert rr.main(REQUIRED) == 1
+
+
+def test_an_admin_token_that_expires_before_the_run_stops_it_before_it_asks(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    deployments = Deployments(ttl=3600)
+    with pytest.raises(Stop, match="the admin token expires in 3600 s"):
+        _run(tmp_path, monkeypatch, deployments)
+    assert deployments.asked("baseline.test") == deployments.asked("candidate.test") == 0
+    assert len(deployments.bodies("/v1/me/service_accounts.revoke")) == 1
+    assert len(deployments.bodies("/v1/erasure.request")) == 1
 
 
 def test_an_attack_row_holds_its_own_fields_only() -> None:

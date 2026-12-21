@@ -168,7 +168,7 @@ class Tools:
             k in raw and raw[k] != v for k, v in (("org", self.org), ("namespace", self.namespace))
         ):
             raise AssistantUpstreamError(
-                "a tool cannot change this answer's scope", reason="model_failed"
+                "a tool cannot change this answer's scope", reason="tool_outside_plan"
             )
         args = {k: v for k, v in raw.items() if k not in ASSISTANT_DROPPED_ARGS}
         # Code reads use MCP's configured plane target and existing caller grants.

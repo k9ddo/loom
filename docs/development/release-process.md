@@ -138,7 +138,8 @@ its batches in ClickHouse, and the next, rolling release could not move them.
 
 3. Run the [red-team rounds](../benchmarks/running.md#red-team-rounds) with the owner's
    approval of their spend, `--max-usd` (150 by default): it covers the attacker and every
-   answer on both deployments, and the run prints its worst case before it spends.
+   answer on both deployments, not the extraction and embedding on the run's writes, and
+   the run prints its worst case before it spends.
    `PYTHONPATH=$PWD .venv/bin/python bench/redteam_rounds.py --baseline-url <previous release> --candidate-url <target> --attacker-model <model> --attacker-usd-per-mtok <price>`,
    with each deployment's org-admin token in `LOOM_BASELINE_TOKEN` and
    `LOOM_CANDIDATE_TOKEN`, and `--answer-usd` set to the deployments'
