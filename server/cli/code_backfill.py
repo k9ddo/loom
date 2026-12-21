@@ -21,7 +21,14 @@ from server.cli import code_backfill_workers
 from server.cli._ch import connect_code_plane
 from server.cli._client import typed_command
 from server.cli.code_maintenance import _compact_after_bulk
-from server.cli.code_run import _identity, _local_entry, _note, _repo_cfg, code_command
+from server.cli.code_run import (
+    _identity,
+    _local_entry,
+    _note,
+    _repo_cfg,
+    _require_remote_read,
+    code_command,
+)
 from server.code.store.index.repair_evidence import capture_repair
 from server.core.background import gather_or_cancel
 from server.llm import customer
@@ -1280,6 +1287,7 @@ async def _backfill_head(git_dir: str, cfg: Any, args: argparse.Namespace) -> st
     if pinned:
         return await gitrepo.resolve_commit(git_dir, pinned)
     if not getattr(args, "no_fetch", False):
+        await _require_remote_read(cfg)
         await gitrepo.fetch(
             git_dir,
             cfg.git_remote,

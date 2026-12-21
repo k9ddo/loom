@@ -447,6 +447,39 @@ async def test_a_path_remote_is_read_as_its_clone_and_fetch_read_it(
 
 
 @pytest.mark.asyncio
+async def test_a_path_under_a_listed_directory_is_read_with_that_directory_mounted(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A repository the one user of a single-user server added by path sits under a
+    directory LOOM_CODE_LOCAL_ROOTS lists. Fails when a read of it, the branch listing
+    or the check of one branch, mounts the path itself or anything beside the listed
+    directory, has the network, or lets git fetch an object the repository lacks; or
+    when a path under no listed directory is mounted any other way than itself."""
+    from server.code.app.index import sandbox
+
+    monkeypatch.setattr(settings, "code_local_roots", "/work/src")
+    started = _jobs(monkeypatch, sandbox.JobResult(0, LS_REMOTE.encode(), b""))
+    name, path, elsewhere = "local/0123456789/widgets", "/work/src/team/widgets", "/srv/widgets.git"
+    listed = await reg.remote_branches(name, "", git_remote=path)
+    assert listed["default_branch"] == "master"
+    await reg.remote_has_branch(name, "master", "", git_remote=path)
+    await reg.remote_has_branch("acme/widgets", "master", "", git_remote=elsewhere)
+    assert [(path in argv, elsewhere in argv) for argv, _options in started] == [
+        (True, False),
+        (True, False),
+        (False, True),
+    ]
+    mounted = []
+    for _argv, options in started:
+        env = options.pop("env")
+        assert env["GIT_NO_LAZY_FETCH"] == "1"
+        assert _git_config(env)["protocol.allow"] == "never"
+        mounted.append(options.pop("readonly"))
+        assert options == {"timeout_s": 25.0, "keep_stdout": True}  # no network
+    assert mounted == [[Path("/work/src")], [Path("/work/src")], [Path(elsewhere)]]
+
+
+@pytest.mark.asyncio
 async def test_a_network_remote_is_read_through_the_egress_proxy(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

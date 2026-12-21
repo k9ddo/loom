@@ -419,7 +419,7 @@ def test_without_the_sandbox_the_ingest_pass_skips_self_registered_network_entri
     from server.code.app.index.pass_budget import CodeIngestResult
 
     entries = [
-        SimpleNamespace(org="o", namespace=ns, source=source, git_remote=remote)
+        SimpleNamespace(org="o", namespace=ns, repo="acme/a", source=source, git_remote=remote)
         for ns, source, remote in [
             ("operator-net", "config", "https://github.com/a/b.git"),
             ("self-net", "registry", "https://evil.example:8123/a.git"),
@@ -450,7 +450,9 @@ def test_the_git_waiver_lets_only_the_git_callers_reach_a_self_registered_networ
     from server.settings import settings
 
     network, local = (
-        SimpleNamespace(org="o", namespace=ns, source="registry", git_remote=remote)
+        SimpleNamespace(
+            org="o", namespace=ns, repo="acme/widgets", source="registry", git_remote=remote
+        )
         for ns, remote in [
             ("self-net", "https://git.example:8443/acme/widgets.git"),
             ("self-local", "/srv/mirrors/widgets.git"),
@@ -1216,6 +1218,92 @@ def test_a_job_names_a_local_remote_by_its_absolute_path(
     assert gitrepo.job_remote(remote) == expected
     if gitrepo.is_local_remote(remote):
         assert gitrepo.remote_access(remote)["readonly"] == [Path(expected.removeprefix("file://"))]
+
+
+@pytest.mark.parametrize(
+    ("remote", "mounted"),
+    [
+        ("/work/src/team/widgets", "/work/src"),
+        ("file:///work/src/team/widgets", "/work/src"),
+        ("/work/src", "/work/src"),
+        ("/work/src/deep/widgets.git", "/work/src/deep"),  # the longest listed directory
+        # under no listed directory: the path itself
+        ("/work/src-old/widgets", "/work/src-old/widgets"),
+        ("/srv/mirrors/widgets.git", "/srv/mirrors/widgets.git"),
+        ("file:///srv/mirrors/widgets.git", "/srv/mirrors/widgets.git"),
+    ],
+)
+def test_a_job_mounts_the_listed_directory_that_holds_a_local_remote(
+    monkeypatch: pytest.MonkeyPatch, remote: str, mounted: str
+) -> None:
+    """Fails when a job reading a path under a directory LOOM_CODE_LOCAL_ROOTS lists
+    mounts the path itself: a link put at the path after it was admitted would then be
+    mounted through, out of the listed directory. It mounts the listed directory, the
+    longest that holds the path, and nothing else of the host; a path under no listed
+    directory is mounted itself, and no remote job has the network."""
+    from server.settings import settings
+
+    monkeypatch.setattr(settings, "code_local_roots", "/work/src,/work/src/deep")
+    assert gitrepo.remote_access(remote) == {"readonly": [Path(mounted)]}
+    monkeypatch.setattr(settings, "code_local_roots", "")
+    assert gitrepo.remote_access(remote) == {"readonly": [Path(remote.removeprefix("file://"))]}
+
+
+def test_a_read_of_a_local_remote_asks_git_to_fetch_no_missing_object() -> None:
+    """Fails when the environment of a job that reads a path lacks GIT_NO_LAZY_FETCH=1:
+    the repository at the path has a config of its own, which can name a remote for its
+    missing objects. A network remote's job does not carry it."""
+    for remote in ("/srv/mirrors/widgets.git", "file:///srv/mirrors/widgets.git", "mirror.git"):
+        assert gitrepo.auth_env("", remote)["GIT_NO_LAZY_FETCH"] == "1", remote
+    for remote in ("https://github.com/o/r.git", "git@github.com:o/r.git"):
+        assert "GIT_NO_LAZY_FETCH" not in gitrepo.auth_env("", remote), remote
+    assert "GIT_NO_LAZY_FETCH" not in gitrepo.auth_env()
+
+
+def test_a_path_no_job_mounts_is_told_why(tmp_path: Path, monkeypatch) -> None:
+    """Fails when `mount_refusal` and the mounts of a job disagree: the server's HOME
+    and each directory above it, a path of the host's system and a path that is not
+    there are refused, each with its kind, and are the paths `_readonly_paths` leaves
+    out; a directory under HOME and one beside it are mounted."""
+    home = tmp_path / "home" / "loom"
+    (home / "src").mkdir(parents=True)
+    (tmp_path / "work").mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    kinds = {
+        home: "home",
+        home.parent: "home",
+        Path("/"): "home",
+        Path("/usr"): "system",
+        Path("/usr/share"): "system",
+        tmp_path / "absent": "missing",
+        home / "src": "",
+        tmp_path / "work": "",
+    }
+    for path, kind in kinds.items():
+        assert sandbox.mount_refusal(path) == kind, path
+    mounted = sandbox._readonly_paths({"PATH": ""}, list(kinds))
+    for path, kind in kinds.items():
+        assert (path in mounted) is (kind == ""), path
+
+
+def test_a_path_in_loom_data_is_told_from_one_beside_it(tmp_path: Path, monkeypatch) -> None:
+    """Fails when `in_data` misses a mirror, a checkout or the directories that hold
+    them, in any spelling, or names a path beside them: it is the test the mounts Loom
+    adds on its own are refused by."""
+    from server.settings import settings
+
+    for d in ("repos/acme/widgets.git", "checkouts/acme", "beside"):
+        (tmp_path / d).mkdir(parents=True)
+    (tmp_path / "link").symlink_to(tmp_path / "repos" / "acme")
+    monkeypatch.setattr(settings, "code_repos_root", str(tmp_path / "repos"))
+    monkeypatch.setattr(settings, "code_scip_checkout_dir", str(tmp_path / "checkouts"))
+    for inside in ("repos", "repos/acme/widgets.git", "checkouts/acme", "repos/absent", "link"):
+        assert sandbox.in_data(tmp_path / inside), inside
+    for outside in ("beside", "repos-old", "."):
+        assert not sandbox.in_data(tmp_path / outside), outside
+    with pytest.raises(PermissionError, match="is inside Loom's data"):
+        sandbox._refuse_in_data([tmp_path / "beside", tmp_path / "link"])
+    sandbox._refuse_in_data([tmp_path / "beside"])
 
 
 async def test_relative_mirror_and_remote_reach_the_job_absolute(

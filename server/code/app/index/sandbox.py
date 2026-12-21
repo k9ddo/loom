@@ -22,7 +22,7 @@ import struct
 import subprocess
 import sys
 import tempfile
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Required, TypedDict, Unpack
@@ -643,10 +643,26 @@ def _on_disk(path: Path) -> Path:
     return Path(os.fsdecode(spelled.split(b"\0", 1)[0])).joinpath(*reversed(tail))
 
 
+def mount_refusal(path: Path, home: Collection[Path] | None = None) -> str:
+    """Why no job mounts `path` read-only, '' when a job does: `home` for the server's
+    HOME or a directory above it, `system` for a path inside one every job already sees
+    of the host's system, `missing` for one that is not there. `home` is HOME's
+    spellings, for a caller that asks of several paths."""
+    p = path.absolute()
+    if home is None:
+        home = _spellings(Path.home())
+    if any(h.is_relative_to(q) for h in home for q in _spellings(p)):
+        return "home"
+    if any(p.is_relative_to(d) for d in _system_paths()):
+        return "system"
+    return "" if p.exists() else "missing"
+
+
 def _readonly_paths(env: Mapping[str, str], readonly: Sequence[Path]) -> list[Path]:
     """The caller's read-only paths, the server's python (harness converters and
     the relay run it) and the toolchains on the job's PATH (absolute entries
-    only, through `tool_mounts`). Never the server's HOME or a directory above it."""
+    only, through `tool_mounts`). Never the server's HOME or a directory above it
+    (`mount_refusal`)."""
     home = _spellings(Path.home())
     found = [Path(p) for p in env.get("PATH", "").split(":") if p.startswith("/")]
     from_path = [mount for p in found for mount in tool_mounts(p)]
@@ -655,10 +671,7 @@ def _readonly_paths(env: Mapping[str, str], readonly: Sequence[Path]) -> list[Pa
     out: list[Path] = []
     for p in paths:
         p = p.absolute()
-        forms = _spellings(p)
-        holds_home = any(h.is_relative_to(q) for h in home for q in forms)
-        system = any(p.is_relative_to(d) for d in _system_paths())
-        if not (holds_home or system or p in out) and p.exists():
+        if p not in out and not mount_refusal(p, home):
             out.append(p)
     return out
 
@@ -678,18 +691,28 @@ def _own_mounts() -> list[Path]:
     return [*_python_mounts(), *map(Path, _system_paths())]
 
 
+def _data_spellings() -> list[Path]:
+    """Every spelling (`_spellings`) of each of Loom's data paths."""
+    return [q for d in _data_paths() for q in _spellings(d)]
+
+
+def in_data(path: Path, data: Sequence[Path] | None = None) -> bool:
+    """Whether `path`, in any spelling, is one of Loom's data paths or sits inside one.
+    `data` is `_data_spellings()`, for a caller that asks of several paths."""
+    if data is None:
+        data = _data_spellings()
+    return any(p.is_relative_to(q) for p in _spellings(path) for q in data)
+
+
 def _refuse_in_data(paths: Sequence[Path]) -> None:
     """A mount Loom adds on its own (the server's python, the system paths) that
-    is or sits inside a data path would show that data, and no empty mount over
-    it can help: such a host layout runs no sandboxed job. The job's own checkout
-    and mirror sit there by design and are not passed here."""
-    data = [q for d in _data_paths() for q in _spellings(d)]
+    is or sits inside a data path (`in_data`) would show that data, and no empty
+    mount over it can help: such a host layout runs no sandboxed job. The job's own
+    checkout and mirror sit there by design and are not passed here."""
+    data = _data_spellings()
     for path in paths:
-        for p in _spellings(path):
-            if any(p.is_relative_to(q) for q in data):
-                raise PermissionError(
-                    f"sandbox: {path} is inside Loom's data; refusing to mount it"
-                )
+        if in_data(path, data):
+            raise PermissionError(f"sandbox: {path} is inside Loom's data; refusing to mount it")
 
 
 def layout_refusal() -> str:
@@ -1254,7 +1277,9 @@ __all__ = [
     "JobOptions",
     "JobResult",
     "SandboxRequiredError",
+    "in_data",
     "layout_refusal",
+    "mount_refusal",
     "oom_argv",
     "run_job",
     "run_sandboxed",

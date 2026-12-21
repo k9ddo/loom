@@ -288,6 +288,13 @@ class CodeReposOutput(BaseModel):
     self_service: bool = True
 
 
+# What `code.repo.add` and `code.repo.remote_branches` take as `repo`.
+_REPO_TO_ADD = (
+    "GitHub owner/name or an HTTPS/SSH Git URL; on a single-user server also an absolute "
+    "path, or its file:// URL, under a directory LOOM_CODE_LOCAL_ROOTS lists."
+)
+
+
 class CodeRepoAddInput(BaseModel):
     """Add a repository's branch as a new read-only index. Any signed-in person of the
     org may; they become its first maintainer. The remote must answer `git ls-remote`
@@ -295,12 +302,13 @@ class CodeRepoAddInput(BaseModel):
     anything is written."""
 
     org: str
-    repo: str = Field(..., description="GitHub owner/name or an HTTPS/SSH Git URL.")
+    repo: str = Field(..., description=_REPO_TO_ADD)
     # Blank asks the remote for its symbolic default branch.
     branch: str = ""
     # `open`: any org member joins at once; `approval`: a maintainer approves each
     # request. A `restricted` repository is registered as `approval`, or `closed` when
-    # its name is taken back from a closed one.
+    # its name is taken back from a closed one. A repository added by path is registered
+    # as `approval` whatever is sent.
     join_policy: Literal["open", "approval"] = "open"
     # `standard` or `restricted` (a reader needs an approved grant and a token that
     # names the namespace). A name taken back from a soft-deleted restricted row stays
@@ -346,7 +354,7 @@ class CodeRepoRemoteBranchesInput(ReplyChars):
     The token, if any, is used for this one read and not stored."""
 
     org: str = Field(..., description="The org adding the repository.")
-    repo: str = Field(..., description="GitHub owner/name or an HTTPS/SSH Git URL.")
+    repo: str = Field(..., description=_REPO_TO_ADD)
     access_token: str = Field(
         "", description="Token for a private HTTPS remote; used once.", json_schema_extra=CREDENTIAL
     )

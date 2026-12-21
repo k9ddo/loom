@@ -15,7 +15,14 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 from server.cli._ch import OrgFree, connect_code_plane, connect_declared, reads, writes
-from server.cli.code_run import _identity, _local_entry, _note, _repo_cfg, code_command
+from server.cli.code_run import (
+    _identity,
+    _local_entry,
+    _note,
+    _repo_cfg,
+    _require_remote_read,
+    code_command,
+)
 
 if TYPE_CHECKING:
     from server.observability.cost_accumulator import _Accumulator
@@ -58,6 +65,7 @@ async def _init(args: argparse.Namespace) -> int:
         from server.code.domain.index.state import CLONE_TIMED_OUT
         from server.settings import settings
 
+        await _require_remote_read(cfg)
         print(
             f"cloning {cfg.git_remote} -> {git_dir} (bare; waits for a clone already running, "
             f"then at most {settings.code_bootstrap_clone_timeout_s:.0f}s, "
@@ -120,6 +128,7 @@ async def _reconcile(args: argparse.Namespace) -> int:
         await connect_declared(get_client(), org_free=reads("reads"))
     repo = CodeRepo()
     if not args.no_fetch:
+        await _require_remote_read(cfg)
         await gitrepo.fetch(
             cfg.git_dir,
             cfg.git_remote,

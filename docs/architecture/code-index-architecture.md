@@ -164,6 +164,39 @@ exactly as it authorizes a namespace named directly, and a branch the repository
 index, or the caller cannot read, answers `UNKNOWN_BRANCH` naming the branches the caller
 can read.
 
+### An entry added by path
+
+On a single-user server only this machine reaches, `code.repo.add` takes a path under a
+directory `LOOM_CODE_LOCAL_ROOTS` lists
+([adding a checkout](../features/code-index/repositories.md#a-checkout-on-a-single-user-server),
+[why and what bounds it](security.md#a-path-the-one-user-names)). The pieces:
+
+- `remote.server_path` reads the value: an absolute path, or a `file` URL with an empty
+  authority, percent-decoded once. The path, never the URL, is what Loom then resolves,
+  stores, mounts and gives git, so the value is read in one place.
+- `local_paths.admit` resolves the path's links and checks it on the disk, in a thread.
+  It answers the entry's name and the resolved path, which is the registry row's
+  `git_remote`.
+- `remote.path_repo_name` names the entry `local/<10 hex>/<slug>`: the hex is the start
+  of the SHA-256 of the resolved path, so each path is one repository whatever folders
+  it shares with another, and the entry's id (`entry_tag`) follows from the name alone.
+  `parse_remote` takes no such name, so no caller sends one as a remote. An entry is one
+  added by path (`local_paths.is_path_entry`) when it is a registry entry, its remote is
+  a path and its name has that form; a branch added to an operator entry over a path
+  keeps that entry's name and is not one.
+- `gitrepo.remote_access` mounts, for a remote that is a path, the listed directory that
+  holds it (`gitrepo.listed_root`, a comparison of text), or the path itself under no
+  listed directory. `gitrepo.auth_env` sets `GIT_NO_LAZY_FETCH=1` for such a remote.
+- `local_paths.path_entry_skip` is the rule every later clone and fetch asks: the
+  sandbox, a single-user server only this machine reaches, a listed directory. It reads
+  the settings and the launch environment and no file. `compiler_tier.unsandboxed_skip`
+  asks it first, which covers the ingest pass, a host's mirror round, a history read's
+  clone and fetch, and the compiler tiers; `code.repo.add_branch` and the `loom code`
+  commands that clone or fetch ask it themselves.
+
+The mirror and the checkout of such an entry are named as for any repository added with
+`code.repo.add` ([below](#git-mirrors-on-every-replica)).
+
 ## Git mirrors on every replica
 
 Every serving process can answer a history read (blame, bisect, citations, PR
@@ -2562,6 +2595,7 @@ are in `lib/code-contract.mjs`. The server keeps the same reasons
 | `server/code/workers/scip_*.py`, `scripts/scip_harness/`                                                                           | Compiler tier.                                                                                |
 | `server/code/workers/embed_recovery.py`, `summary.py`, `graph_stats.py`, `pr_history.py`, `backport_gaps.py`, `coverage_notify.py` | Background workers.                                                                           |
 | `server/code/domain/index/repos.py`; `server/code/app/index/repo_registry.py`, `registry.py`, `retire.py`, `gitrepo.py`            | Entries, mirrors, namespaces.                                                                 |
+| `server/code/app/index/local_paths.py`; `server/code/domain/index/remote.py`                                                       | A repository added by its path: what is admitted, its name, the rule its later reads ask.     |
 | `server/code/app/index/sandbox.py`, `egress.py`, `git_proxy.py`                                                                    | Repository jobs and how they reach the network.                                               |
 | `server/code/app/search/`, `server/code/store/index/`                                                                              | Reads and writes.                                                                             |
 | `server/code/app/commit_cache.py`, `stable_head.py`; `server/code/domain/index/graph_stamp.py`                                     | Per-commit caches, the head-stable build, the graph stamp.                                    |

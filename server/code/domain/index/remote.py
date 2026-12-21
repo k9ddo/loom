@@ -540,6 +540,81 @@ def entry_tag(git_remote: str, repo: str) -> str:
     return repo_tag(_entry_remote(git_remote, repo))
 
 
+# What no path Loom stores holds: a control character, and a surrogate, which stands in
+# a file name for a byte that is not UTF-8. A stored path reaches logs, tier-health text
+# and answers.
+_UNSTORED = re.compile(r"[\x00-\x1f\x7f-\x9f\ud800-\udfff]")
+_NOT_A_SERVER_PATH = (
+    "a path on the server is written as an absolute path, or as file:// and an absolute path"
+)
+# The name of a repository added by its path: `local/`, 10 hex of the path, a slug.
+_PATH_REPO = re.compile(r"local/[0-9a-f]{10}/[a-z0-9._-]+")
+# not a setting: the readable part of a name, which the hash before it already tells apart
+_PATH_SLUG_MAX = 100
+
+
+def written_as_path(value: str) -> bool:
+    """Whether `value` is written as a path on the machine (`_LOCAL_PATH`), read as
+    every reference is (`_address`): a `file` URL, a path that starts with `/`, `~/`,
+    `./` or `../`, a drive letter. A relative `dir/name` is none: it names a repository
+    on PUBLIC_HOST."""
+    return _LOCAL_PATH.match(_address(value)) is not None
+
+
+def storable_path(path: str) -> bool:
+    """Whether a path holds nothing a stored path may not (`_UNSTORED`)."""
+    return _UNSTORED.search(path) is None
+
+
+def server_path(value: str) -> str:
+    """The absolute path that `value` names on the server, or ValueError with why it
+    names none. Two spellings are taken: a path that starts with `/`, as written, and a
+    `file` URL with an empty authority and neither a query nor a fragment, whose path is
+    percent-decoded here. Every authority is refused, `localhost` included, as
+    `require_local_file_url` refuses it: one rule for `file` URLs across the code index.
+    The path is what Loom then resolves, stores, mounts and hands to git, never the URL,
+    so no program reads the URL a second way. A value over REFERENCE_CHARS_MAX
+    characters, and a path that is not absolute after decoding or that holds a control
+    character (`storable_path`), are refused: nothing is read from the disk for them."""
+    if len(value) > REFERENCE_CHARS_MAX:
+        raise ValueError(f"a path on the server is at most {REFERENCE_CHARS_MAX} characters")
+    path = value.strip()
+    if path[:7].lower() == "file://":
+        rest = path[7:]
+        if not rest.startswith("/") or "?" in rest or "#" in rest:
+            raise ValueError(_NOT_A_SERVER_PATH)
+        try:
+            path = unquote(rest, errors="strict")
+        except UnicodeDecodeError:
+            raise ValueError(_NOT_A_SERVER_PATH) from None
+    if not path.startswith("/"):
+        raise ValueError(_NOT_A_SERVER_PATH)
+    if not storable_path(path):
+        raise ValueError("a path on the server holds no control character")
+    return path
+
+
+def path_repo_name(resolved: str) -> str:
+    """The `repo` of the entry added by the path `resolved`, absolute and with its links
+    resolved: `local/<10 hex of sha256 over the path>/<slug>`, so each path is one
+    repository whatever folders it shares with another. The slug is the path's last
+    segment in lower case without a `.git` suffix, each run of other characters than
+    letters, digits, `.`, `_` and `-` written as one `-`, `-` and `.` dropped at both
+    ends, cut to `_PATH_SLUG_MAX`; where that leaves no letter or digit (a name in
+    another script, a path that ends in `/.git`) the 10 hex stand in, so the name always
+    gives an id (`entry_tag`) and a namespace."""
+    digest = hashlib.sha256(resolved.encode()).hexdigest()[:10]
+    last = resolved.rstrip("/").rpartition("/")[2].lower().removesuffix(".git")
+    slug = re.sub(r"[^a-z0-9._-]+", "-", last).strip("-.")[:_PATH_SLUG_MAX].strip("-.")
+    return f"local/{digest}/{slug if re.search(r'[a-z0-9]', slug) else digest}"
+
+
+def is_path_repo(repo: str) -> bool:
+    """Whether `repo` is a name `path_repo_name` gives. `parse_remote` refuses such a
+    name, so no caller sends one as a remote."""
+    return _PATH_REPO.fullmatch(repo) is not None
+
+
 def _unhosted(first: str) -> bool:
     """Whether `first`, the first part of a reduction, holds a `:` outside a host in
     brackets that it starts with. The reduction replaces the `:` that ends the host

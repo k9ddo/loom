@@ -134,7 +134,8 @@ def auth_env(token: str = "", remote: str = "https://github.com/") -> dict[str, 
     is read; only the https and ssh transports are allowed (plus local paths when
     `remote` itself is one), so `ext::`, `file://` and the rest are refused for
     submodules and redirects too. GIT_TERMINAL_PROMPT=0 makes a missing credential a
-    failure, not a hang.
+    failure, not a hang. With a local path as `remote`, GIT_NO_LAZY_FETCH=1 asks git
+    to fetch no object the repository there lacks.
 
     `token` rides an `http.<url>.extraheader` keyed to the remote's owner
     (`https://host/owner/`; the whole host for a remote with no owner path), so
@@ -156,6 +157,9 @@ def auth_env(token: str = "", remote: str = "https://github.com/") -> dict[str, 
     add_git_config(env, "protocol.ssh.allow", "always")
     if is_local_remote(remote):
         add_git_config(env, "protocol.file.allow", "always")
+        # The repository at the path has a config of its own, which can name a remote
+        # to fetch its missing objects from: a read of a path asks git to fetch none.
+        env["GIT_NO_LAZY_FETCH"] = "1"
     if settings.code_git_ca_file:
         # The system config this replaces is where a host trusts a private authority;
         # the proxy's bundle, appended later, wins (git keeps a key's last value).
@@ -191,13 +195,31 @@ class RemoteAccess(TypedDict, total=False):
     network_git: NetworkGit
 
 
+def listed_root(path: str) -> str:
+    """The directory LOOM_CODE_LOCAL_ROOTS lists that `path` is or sits under, '' for
+    none; the longest when several hold it. A comparison of text, after `..` and
+    repeated `/` are folded: nothing is read from the disk, so a caller on the event
+    loop may ask. A link in `path` is not followed: `local_paths.admit` resolves the
+    path before it asks, and what a job mounts for it is the directory this answers."""
+    path = os.path.normpath(path)
+    holding = [
+        root
+        for root in settings.code_local_root_dirs()
+        if path == root or path.startswith(root.rstrip("/") + "/")
+    ]
+    return max(holding, key=len, default="")
+
+
 def remote_access(remote: str, proxy_identity: str = "") -> RemoteAccess:
-    """`sandbox.run_job` arguments for a git job talking to `remote`: a local mirror is
-    mounted read-only, any other remote is reached through the egress proxy, or, with
-    LOOM_CODE_GIT_PROXY_URL, through that proxy as `proxy_identity` (the entry's
-    `git_proxy_identity`; '' is the deployment's default)."""
+    """`sandbox.run_job` arguments for a git job talking to `remote`. A path on this
+    host is mounted read-only: the directory LOOM_CODE_LOCAL_ROOTS lists that holds it
+    (`listed_root`), so a link that leaves that directory names nothing inside the job,
+    and the path itself under no listed directory. Any other remote is reached through
+    the egress proxy, or, with LOOM_CODE_GIT_PROXY_URL, through that proxy as
+    `proxy_identity` (the entry's `git_proxy_identity`; '' is the deployment's default)."""
     if is_local_remote(remote):
-        return {"readonly": [Path(job_remote(remote).removeprefix("file://"))]}
+        path = job_remote(remote).removeprefix("file://")
+        return {"readonly": [Path(listed_root(path) or path)]}
     return {
         "network": True,
         "allow_remote_port": remote_port(remote),

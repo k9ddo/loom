@@ -8,18 +8,25 @@ from typing import Any
 import pytest
 
 from server.code.app import repo_scope
+from server.code.app.index import repo_registry
 from server.code.app.repos import repo_slug
 from server.code.domain.index.remote import (
     PUBLIC_HOST,
+    REFERENCE_CHARS_MAX,
     CredentialInUrl,
+    entry_tag,
     host_owner_name,
     identity_parts,
+    is_path_repo,
     parse_remote,
+    path_repo_name,
     reference_tag,
     remote_parts,
     repo_key,
     repo_tag,
     require_local_file_url,
+    server_path,
+    written_as_path,
     written_ref,
 )
 from tests.unit import code_registry_fake
@@ -495,6 +502,171 @@ def test_an_entry_over_a_path_named_on_an_alias_of_a_host_has_the_id_of_that_hos
         entry("code-public", "acme/api", "/srv/git/acme/team.git"),
     )
     assert tags[0] == tags[1] == repo_tag(f"{PUBLIC_HOST}/acme/api") != ""
+
+
+# A path on the server as `code.repo.add` takes it, and the path Loom then reads: as
+# written, with the spaces around it cut; a `file` URL with an empty authority, its
+# path percent-decoded. The folders are folded later, when the path is resolved.
+_SERVER_PATHS = [
+    ("/srv/a", "/srv/a"),
+    (" /srv/a/ ", "/srv/a/"),
+    ("//srv/a", "//srv/a"),
+    ("file:///srv/a", "/srv/a"),
+    ("FILE:///srv/a", "/srv/a"),
+    ("file:///srv/a%20b", "/srv/a b"),
+    ("file:///srv/a@[x]/b", "/srv/a@[x]/b"),
+    ("file:///%2e%2e/etc", "/../etc"),
+]
+_NOT_A_SERVER_PATH = (
+    "a path on the server is written as an absolute path, or as file:// and an absolute path"
+)
+_NO_CONTROL_CHARACTER = "a path on the server holds no control character"
+# What is written as a path on the machine and names none on the server.
+_WRITTEN_AS_NO_SERVER_PATH = [
+    ("file://localhost/srv/a", _NOT_A_SERVER_PATH),  # every authority, this one included
+    ("file://git.example/srv/a", _NOT_A_SERVER_PATH),
+    ("file://%2Fsrv/a", _NOT_A_SERVER_PATH),  # an authority that decodes to a path
+    ("file://[x/a]/b", _NOT_A_SERVER_PATH),
+    ("file://user@/srv/a", _NOT_A_SERVER_PATH),
+    ("file:///srv/a?ref=main", _NOT_A_SERVER_PATH),
+    ("file:///srv/a#main", _NOT_A_SERVER_PATH),
+    ("file:///srv/%ff", _NOT_A_SERVER_PATH),  # a byte that is not UTF-8
+    ("file://", _NOT_A_SERVER_PATH),
+    ("~/src/a", _NOT_A_SERVER_PATH),
+    ("./a", _NOT_A_SERVER_PATH),
+    ("../a", _NOT_A_SERVER_PATH),
+    ("C:/src/a", _NOT_A_SERVER_PATH),
+    ("C:\\src\\a", _NOT_A_SERVER_PATH),
+    ("ext::/srv/a", _NOT_A_SERVER_PATH),
+    ("git@/srv/a", _NOT_A_SERVER_PATH),
+    ("\u200b/srv/a", _NOT_A_SERVER_PATH),
+]
+# What names no path on the server, and the sentence that says so.
+_NO_SERVER_PATH = [
+    *_WRITTEN_AS_NO_SERVER_PATH,
+    ("", _NOT_A_SERVER_PATH),
+    ("/srv/a\nb", _NO_CONTROL_CHARACTER),
+    ("/srv/a\x7fb", _NO_CONTROL_CHARACTER),
+    ("file:///srv/%00", _NO_CONTROL_CHARACTER),
+    ("file:///srv/a%0Ab", _NO_CONTROL_CHARACTER),
+    ("file:///srv/a%C2%85b", _NO_CONTROL_CHARACTER),
+    ("/" + "a" * REFERENCE_CHARS_MAX, f"at most {REFERENCE_CHARS_MAX} characters"),
+]
+
+
+@pytest.mark.parametrize(("value", "path"), _SERVER_PATHS)
+def test_a_path_on_the_server_is_an_absolute_path_or_a_file_url_with_no_authority(
+    value: str, path: str
+) -> None:
+    """Fails when a spelling `code.repo.add` takes names another path than the one
+    written, or when a `file` URL's path is not percent-decoded once: the path is what
+    Loom resolves, stores, mounts and gives git, so it is read here and nowhere else."""
+    assert written_as_path(value)
+    assert server_path(value) == path
+
+
+@pytest.mark.parametrize(("value", "why"), _NO_SERVER_PATH)
+def test_what_names_no_path_on_the_server_is_refused_with_its_sentence(
+    value: str, why: str
+) -> None:
+    """Fails when a `file` URL with an authority (`localhost` included), a query or a
+    fragment, a relative path, a path with a drive letter or after a remote-helper
+    prefix, a path with a control character or a value over the reference length names
+    a path on the server, or is refused with another sentence."""
+    with pytest.raises(ValueError, match=re.escape(why)):
+        server_path(value)
+
+
+@pytest.mark.parametrize(
+    "value", [value for value, _ in (*_SERVER_PATHS, *_WRITTEN_AS_NO_SERVER_PATH)]
+)
+def test_a_value_written_as_a_path_names_no_remote(value: str) -> None:
+    """Fails when a value written as a path on the machine is also one `parse_remote`
+    takes: the one user's path and everybody's remote would then be the same text, and
+    which rule reads it would depend on who asks."""
+    assert written_as_path(value)
+    assert not repo_registry.valid_repo(value)
+
+
+def test_a_relative_name_of_two_parts_is_a_remote_and_no_path() -> None:
+    """Fails when `owner/name` is read as a path on the machine: it names a repository
+    on the public host, for the one user of a single-user server too."""
+    assert not written_as_path("acme/widgets")
+    assert repo_registry.valid_repo("acme/widgets")
+
+
+# A resolved path and the name of the entry added by it.
+_PATH_NAMES = [
+    ("/work/team/src/a", "local/c2a379371d/a"),
+    ("/work/team/src/b", "local/ff2c152f67/b"),
+    ("/srv/a", "local/b068a6cef8/a"),
+    ("/srv/My Repo.git", "local/410b07617a/my-repo"),
+    # No ASCII letter or digit in the last segment: the hash stands in for the slug.
+    ("/srv/日本語", "local/add20f0f55/add20f0f55"),
+    ("/srv/repo/.git", "local/4b45de8d05/4b45de8d05"),
+]
+
+
+@pytest.mark.parametrize(("resolved", "name"), _PATH_NAMES)
+def test_a_path_names_its_entry_by_a_hash_of_the_path_and_a_slug(resolved: str, name: str) -> None:
+    """Fails when the name of an entry added by path changes for a path (a registered
+    entry is found by it), is not lower case, is one `parse_remote` takes, or gives no
+    id or no code namespace: a last segment with no ASCII letter or digit, and a path
+    that ends in `/.git`, take the hash as their slug."""
+    assert path_repo_name(resolved) == name == name.lower()
+    assert is_path_repo(name)
+    assert not repo_registry.valid_repo(name)
+    assert re.fullmatch(r"repo:[0-9a-f]{10}", entry_tag(resolved, name))
+    assert repo_registry.namespace_for(name, "main").startswith("code-")
+    assert repo_registry.namespace_for(name, "main") != "code-"
+
+
+def test_paths_under_the_same_folders_are_two_repositories() -> None:
+    """Fails when two paths that share their folders, or their last segment, have one
+    name or one id: each path is a repository of its own."""
+    names = [path_repo_name(p) for p in ("/work/team/src/a", "/work/team/src/b", "/srv/a")]
+    assert len(set(names)) == 3
+    ids = [entry_tag(p, n) for p, n in zip(("/x", "/x", "/x"), names, strict=True)]
+    assert len(set(ids)) == 3
+
+
+def test_the_id_of_an_entry_added_by_path_depends_on_its_name_alone() -> None:
+    """Fails when the id of an entry added by path changes with the remote it stores:
+    the name holds the hash of the path, so the id of a registered entry stays when the
+    path is written another way."""
+    name = path_repo_name("/work/team/src/a")
+    assert entry_tag("/work/team/src/a", name) == entry_tag("/elsewhere", name) == "repo:3182bfdd65"
+
+
+def test_an_operator_entry_over_a_path_keeps_the_id_of_its_name() -> None:
+    """Fails when the id of an entry the operator configured over a path, which is named
+    as the operator wrote it, depends on the path: two such entries of one name have one
+    id, as before a path could be added."""
+    over_a = entry_tag("/work/team/src/a", "acme/widgets")
+    assert over_a == entry_tag("/work/team/src/b", "acme/widgets") == "repo:f60ecdb16e"
+    assert not is_path_repo("acme/widgets")
+
+
+@pytest.mark.parametrize(
+    "repo",
+    [
+        "acme/widgets",
+        "local/widgets",
+        "local/c2a379371/a",  # nine hex
+        "local/C2A379371D/a",
+        "local/c2a379371d/A",
+        "local/c2a379371d/",
+        "local/c2a379371d/a/b",
+        "local/c2a379371d/a\n",
+        " local/c2a379371d/a",
+        "git.example/local/c2a379371d/a",
+    ],
+)
+def test_no_other_name_is_one_of_an_entry_added_by_path(repo: str) -> None:
+    """Fails when a name `path_repo_name` does not give is read as the name of an entry
+    added by path: the rule that stops a clone or fetch of such an entry would then
+    stop an entry the operator configured or one added by its remote."""
+    assert not is_path_repo(repo)
 
 
 @pytest.mark.parametrize(

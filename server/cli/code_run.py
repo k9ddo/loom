@@ -129,6 +129,17 @@ def _local_entry(cfg: Any) -> Any:
     return cfg
 
 
+async def _require_remote_read(cfg: Any) -> None:
+    """Before a command clones or fetches `cfg`'s remote: an entry added by path is read
+    only where its rule holds (`local_paths.path_entry_skip`), and the command exits
+    with the reason where it does not. Asked in a thread: it can probe the sandbox. A
+    command that reads the mirror alone does not ask."""
+    from server.code.app.index.local_paths import path_entry_skip
+
+    if reason := await asyncio.to_thread(path_entry_skip, cfg):
+        raise SystemExit(f"{cfg.label}: {reason}")
+
+
 async def _then_disconnect(coro: asyncio.Future[int] | Coroutine[Any, Any, int]) -> int:
     """Await one subcommand, then disconnect the shared client it connected."""
     from server import boot

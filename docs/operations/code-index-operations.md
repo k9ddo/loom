@@ -2139,6 +2139,41 @@ Each Go entry has its own module cache under `LOOM_CODE_SCIP_GO_MODCACHE`
 does not re-check the sums of modules already in its cache, so a cache one repository's
 job wrote is never another's.
 
+### Repositories added by path
+
+On a single-user server only this machine reaches, the user adds a checkout under a
+directory `LOOM_CODE_LOCAL_ROOTS` lists
+([adding a checkout](../features/code-index/repositories.md#a-checkout-on-a-single-user-server)).
+The setting is read at start: list a directory in the server's environment or env file
+and restart. Its entry's name starts with `local/`, and its remote is the path. Every
+job that reads the path mounts the listed directory read-only and has no network.
+
+Such an entry is cloned and fetched only while its rule holds, which every worker, every
+serving process and the `loom code` commands ask before they read the path. Where it
+does not, the ingest pass skips the entry and names the reason on the pass note, as
+`workers.status` shows it, a host's mirror round does not fetch it, a history read does
+not clone it, and no compiler tier runs. The mirror and the index it has stay readable.
+The reasons, in the order they are asked:
+
+| Reason                                                                                                   | What changed                                                                                                           | To resume                                                              |
+| -------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------- |
+| `repository added by path, no clone or fetch without the sandbox`                                        | this host cannot run the repository-job sandbox; `LOOM_CODE_SELF_SERVICE_GIT_UNSANDBOXED` does not lift it             | make the sandbox available (`loom doctor` says why it is not)          |
+| `repository added by path, no clone or fetch unless the server is single-user and only this machine reaches it` | sign-in is on, or the bind, listen or public address or a trusted proxy lets another machine reach the server   | add the repository by its remote, or return the server to one user     |
+| `repository added by path, no clone or fetch: its path is not under a directory LOOM_CODE_LOCAL_ROOTS lists`   | the directory was taken off `LOOM_CODE_LOCAL_ROOTS`, or the process runs without the setting                    | list the directory again and restart, or remove the entry              |
+
+`loom code init`, when it would clone the mirror, and `loom code reconcile` and
+`loom code backfill`, when they would fetch, exit with `<org>/<namespace>: <reason>`.
+A `loom code` process reads the same settings and launch environment as the server, so
+it answers as the server does. `loom code reconcile --no-fetch`, a backfill pinned with
+`--commit` or run with `--no-fetch`, and the commands that read only the mirror
+(`loom code repack`) run. `code.repo.add_branch` on the entry answers `REMOTE_REFUSED`
+with the reason, and also when its caller is not the one user.
+
+A local remote of any entry that sits under a listed directory is read with that
+directory mounted, not the path: an operator entry whose remote is a link under a listed
+directory to a repository outside it is no longer read. Write such an entry's remote as
+the repository's own path.
+
 ### Git through a forward proxy
 
 A deployment whose pods reach git remotes only through a forward proxy sets
