@@ -1302,10 +1302,24 @@ def test_a_worker_commit_never_clears_revoked(world: _World) -> None:
     assert world.detail()["status"] == "ok"
 
 
+def test_the_claim_lists_upstream_disabled_once_every_process_takes_it(world: _World) -> None:
+    """Fails when a claim lets a worker commit `upstream_disabled` while a live process
+    of an older build, which refuses the code, may serve the commit, or never lets it
+    once every process takes the code."""
+    from server.core import ttl_cache
+
+    world.assign()
+    assert "upstream_disabled" not in _claim().server_features
+    world.fleet.add(domain.UPSTREAM_DISABLED_MIGRATION)
+    ttl_cache.clear_all()  # the fleet answer a process keeps
+    assert _claim().server_features[-1] == "upstream_disabled"
+
+
 def test_a_commit_naming_a_disabled_api_holds_the_source_until_a_request(world: _World) -> None:
-    """Fails when the claim does not offer `upstream_disabled`, a commit that names it
-    loses the admin action or keeps its control characters, or the source is claimed
-    again before a person asks for a sync."""
+    """Fails when a commit that names a disabled API loses the admin action or keeps its
+    control characters, or the source is claimed again before a person asks for a
+    sync."""
+    world.fleet.add(domain.UPSTREAM_DISABLED_MIGRATION)
     world.assign()
     answer = _claim()
     assert "upstream_disabled" in answer.server_features

@@ -50,7 +50,8 @@ exchange that sends no budget field reads nothing of the budget, but for the tur
 commit, which releases the turn's share with one read of the budget whether or not the
 worker paces: the claim may hold one the worker never renewed. Every claim answers the
 protocol words this server serves (`server_features`), so a worker sends a field only to
-a server that reads it.
+a server that reads it; `upstream_disabled`, the commit's error code for an API the
+upstream's admin turned off, only once every live process takes it.
 
 The copies of a source assigned with `access: mirrored` live in its namespace's mirror,
 the turn's `home` (`mirrors.assigned_home`), each with the access list its upload
@@ -207,6 +208,9 @@ ACCESS_LISTS_FEATURE = "access_lists"
 # The word a claim adds beside it once every live process reads a list's
 # `discoverability`, which an older build's wire model refuses as an unknown key.
 DISCOVERABILITY_FEATURE = "discoverability"
+# The word a claim adds once every live process takes a commit's error code
+# `upstream_disabled` and its `disabled_action`: an older build refuses the code.
+UPSTREAM_DISABLED_FEATURE = domain.UPSTREAM_DISABLED
 
 # A turn's secret policy, by source and holder: its puts read the source's controls and
 # compile its allow patterns once, and screen under a policy at most 30 s old.
@@ -379,6 +383,8 @@ async def handle_knowledge_source_worker_claim(
     features = [ACCESS_LISTS_FEATURE] if lists_stored else []
     if features and await machines.fleet_at_cached(access_list.DISCOVERABILITY_MIGRATION):
         features.append(DISCOVERABILITY_FEATURE)
+    if await machines.fleet_at_cached(domain.UPSTREAM_DISABLED_MIGRATION):
+        features.append(UPSTREAM_DISABLED_FEATURE)
     answer.server_features = [*WORKER_FEATURES, *features]
     return answer
 

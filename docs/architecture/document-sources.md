@@ -109,7 +109,8 @@ try.
 **A source whose upstream turned its API off.** A turn that meets the upstream's answer
 that its admin turned the API off ends at once `upstream_disabled`, a failing status, and
 charges no item. The pass skips the source until an admin updates it or asks for a sync
-after that answer, or a passing check clears the status with a request recorded
+after that answer, or a passing check of the API the turns call clears the status with a
+request recorded
 ([an upstream that turned its API off](failure-and-recovery.md#source-freshness-and-an-upstream-that-turned-its-api-off)).
 
 A sync request's `requested_at` is stamped to the microsecond, with the fraction always

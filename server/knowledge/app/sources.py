@@ -280,14 +280,6 @@ def release_request(detail: Mapping[str, Any]) -> dict[str, Any]:
     return _asked(full=False)
 
 
-def _restamped(detail: Mapping[str, Any]) -> dict[str, Any]:
-    """The request waiting in `detail` stamped now, with its `full` and its retry classes,
-    and an empty turn's hold cleared."""
-    stamp = _request_stamp()
-    retry = {"retry_for": stamp} if failures.retry_classes(detail) else {}
-    return {"requested_at": stamp, "request_idle_at": "", **retry}
-
-
 def credential_of(src: KnowledgeSource, *, warn: bool = True) -> str:
     """The source's credential, '' when it no longer opens."""
     if src.credential_mode != "shared":
@@ -2271,6 +2263,37 @@ async def handle_knowledge_source_check(
 async def _check(
     src: KnowledgeSource, input: KnowledgeSourceCheckInput
 ) -> KnowledgeSourceCheckOutput:
+    """The check of `src` on its credential mode's path. An upstream that answered on any
+    path that its API is turned off is answered so, never as a refused credential, whether
+    the path raised a refusal, answered one or a kind's handler took the answer as an
+    item's own."""
+    with _vendor.watching():
+        try:
+            out = await _check_by_mode(src, input)
+        except ValidationError:
+            # A crawl source's authority refuses whatever its upstream refused.
+            if (off := _vendor.disabled()) is None:
+                raise
+            return _turned_off(src, off, _now_iso())
+        if (off := _vendor.disabled()) is not None:
+            return _turned_off(src, off, out.checked_at)
+    return out
+
+
+def _turned_off(
+    src: KnowledgeSource, off: _vendor.Disabled, checked_at: str
+) -> KnowledgeSourceCheckOutput:
+    return KnowledgeSourceCheckOutput(
+        name=src.name,
+        reachable=False,
+        summary=f"{domain.UPSTREAM_DISABLED}: {_disabled_words(off)}",
+        checked_at=checked_at,
+    )
+
+
+async def _check_by_mode(
+    src: KnowledgeSource, input: KnowledgeSourceCheckInput
+) -> KnowledgeSourceCheckOutput:
     _require_native(src)
     if src.credential_mode == "crawl":
         from server.knowledge.app.crawl_sources import check
@@ -2294,25 +2317,22 @@ async def _check(
             checked_at=checked_at,
         )
     checked = source_probes.sample(src.items, src.kind)
-    refusal = ""
-    with _vendor.watching():
-        try:
-            found = await source_probes.probe(
-                src.kind, await probe_config(src), credential, items=checked
-            )
-        except source_probes.CredentialRefused as e:
-            refusal = f"credential refused: {e}"
-        except source_probes.SourceUnreachable as e:
-            refusal = f"unreachable: {e}"
-        # Whether the probe raised or a kind's handler took the answer as an item's own.
-        off = _vendor.disabled()
-    if off is not None:
-        refusal = f"{domain.UPSTREAM_DISABLED}: {_disabled_words(off)}"
-    if refusal:
-        return KnowledgeSourceCheckOutput(
-            name=src.name, reachable=False, summary=refusal, checked_at=checked_at
+    try:
+        found = await source_probes.probe(
+            src.kind, await probe_config(src), credential, items=checked
         )
-    await _release_disabled(src, checked_at)
+    except source_probes.CredentialRefused as e:
+        return KnowledgeSourceCheckOutput(
+            name=src.name,
+            reachable=False,
+            summary=f"credential refused: {e}",
+            checked_at=checked_at,
+        )
+    except source_probes.SourceUnreachable as e:
+        return KnowledgeSourceCheckOutput(
+            name=src.name, reachable=False, summary=f"unreachable: {e}", checked_at=checked_at
+        )
+    await release_disabled(src, checked_at)
     plus = "+" if found.more else ""
     answer = _probe_answer(found, len(checked), _probed_of(src))
     if src.kind == "slack":
@@ -2338,13 +2358,13 @@ async def _check(
     )
 
 
-async def _release_disabled(src: KnowledgeSource, checked_at: str) -> None:
-    """A passing check of a source whose upstream API was turned off: it leaves
-    `upstream_disabled` (`domain.clear_disabled`), with the check recorded as its probe and
-    the next turn's request (`release_request`), in one write."""
-    with sequential_reads():
-        states = await store.read_states(src.org, src.namespace, {src.name: src.source_id})
-    if _state_detail(states.get(src.name)).get("status") != domain.UPSTREAM_DISABLED:
+async def release_disabled(src: KnowledgeSource, checked_at: str) -> None:
+    """After a check whose probe passed on the API the source's turns call: a source
+    whose upstream API was turned off leaves `upstream_disabled` (`domain.clear_disabled`),
+    with the check recorded as its probe and the next turn's request (`release_request`),
+    in one write. Nothing for another status, or when the check's scope noted the API
+    still off (a kind's handler took that answer as an item's own)."""
+    if _vendor.disabled() is not None or not await _held_disabled(src):
         return
 
     def release(detail: dict[str, Any]) -> bool:
@@ -2355,6 +2375,25 @@ async def _release_disabled(src: KnowledgeSource, checked_at: str) -> None:
         return True
 
     await edit_sync_detail(src, release)
+
+
+async def credential_checked(src: KnowledgeSource, summary: str) -> str:
+    """The summary of a passing check that tried the source's credential and not the API
+    its turns call (a crawl source's, a connected source's by an administrator), so it
+    releases no source whose upstream API is turned off: for such a source it says so."""
+    if not await _held_disabled(src):
+        return summary
+    return (
+        f"{summary}; the upstream API was turned off and this check does not reach it: "
+        "sync the source now to try it again"
+    )
+
+
+async def _held_disabled(src: KnowledgeSource) -> bool:
+    """Whether the source's stored sync status is `upstream_disabled`."""
+    with sequential_reads():
+        states = await store.read_states(src.org, src.namespace, {src.name: src.source_id})
+    return _state_detail(states.get(src.name)).get("status") == domain.UPSTREAM_DISABLED
 
 
 def _probed_of(src: KnowledgeSource) -> int:
@@ -3652,8 +3691,9 @@ async def _ask(
     change = _asked(full=True) if full else _request_over(detail, full=False, retry=retry)
     if change is None and detail.get("status") == domain.UPSTREAM_DISABLED:
         # No turn runs while the upstream's API is off: the waiting request is stamped
-        # again, so the next pass reads the person's act (`disabled_released`).
-        change = _restamped(detail)
+        # again, its `full` and retry classes kept, so the next pass reads the person's
+        # act (`disabled_released`).
+        change = _asked(full=bool(detail.get("full")), retry=failures.retry_classes(detail))
     if change is not None:
         await _update_state(src, state, change)
     return await start_soon(src, state), detail

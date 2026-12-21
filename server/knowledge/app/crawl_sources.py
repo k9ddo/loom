@@ -291,7 +291,9 @@ async def check(source: KnowledgeSource) -> KnowledgeSourceCheckOutput:
             await permit.validate(source.org)
         return KnowledgeSourceCheckOutput(
             name=source.name,
-            summary="the delegated read-only authority was accepted",
+            summary=await ops.credential_checked(
+                source, "the delegated read-only authority was accepted"
+            ),
             checked_at=ops._now_iso(),
         )
 

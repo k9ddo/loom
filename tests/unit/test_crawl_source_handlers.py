@@ -2,16 +2,20 @@
 crawl row keeps no selection, approval or registrant, a listing shows crawl options only
 to an operator, a provider outage answers retryably, an update proves the operator before
 it compares items, an add stores `discover_org_wide` beside its selectors, a malformed
-add, or an operator's malformed update, is a bad config, and the mining switch named
-alone registers nothing again."""
+add, or an operator's malformed update, is a bad config, the mining switch named alone
+registers nothing again, and a check names an API the upstream turned off and releases
+no source held for it."""
 
 from __future__ import annotations
 
 import contextlib
+import json
 from collections.abc import AsyncIterator, Iterator
+from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock
 
+import httpx
 import pytest
 
 from server.clients import _vendor
@@ -19,6 +23,7 @@ from server.core import request_work
 from server.core.errors import BackendUnavailableError, ValidationError
 from server.knowledge.api.models_sources import (
     KnowledgeSourceAddInput,
+    KnowledgeSourceCheckInput,
     KnowledgeSourceCrawlOptions,
     KnowledgeSourceListInput,
     KnowledgeSourceRemoveInput,
@@ -559,3 +564,50 @@ async def test_the_local_single_user_is_the_crawl_sources_creator(
     )
     await crawl_sources.add(request, name="workspace", kind="gdrive", config={}, items=[])
     assert [source.created_by for source in approved] == [creator]
+
+
+@pytest.mark.asyncio
+async def test_a_crawl_check_names_a_turned_off_api_and_releases_no_source(
+    world: dict[str, list[Any]], in_request: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Fails when a crawl check whose directory read meets an API its admin turned off
+    is refused as a credential, or when a passing check, which tries the delegated
+    authority and not the API the turns call, releases a source held for that answer or
+    does not say how to."""
+    off = {"reason": "accessnotconfigured", "action": _vendor.DEFAULT_ACTION, "at": "2020-01-01"}
+    held = {"status": "upstream_disabled", "error": "off", "disabled": off}
+    turned_off = {"error": {"errors": [{"reason": "accessNotConfigured"}]}}
+    answers: list[Any] = [turned_off, None]
+    writes: list[Any] = []
+
+    async def prepare() -> None:
+        if (answer := answers.pop(0)) is not None:
+            _vendor.raise_for_status(httpx.Response(403, json=answer), "delegated read")
+
+    async def resolve(*_a: Any, **_k: Any) -> Any:
+        return SimpleNamespace(prepare=prepare)
+
+    async def permit(_src: KnowledgeSource) -> Any:
+        return SimpleNamespace(validate=AsyncMock())
+
+    async def read_states(*_a: Any, **_k: Any) -> dict[str, dict[str, str]]:
+        return {_SOURCE.name: {"state_value": "", "detail": json.dumps(held)}}
+
+    async def write_state(*_a: Any, **kw: Any) -> None:
+        writes.append(kw)
+
+    monkeypatch.setattr(crawl_sources, "require_operator", permit)
+    monkeypatch.setattr(crawl_sources.crawl_authority, "resolve", resolve)
+    monkeypatch.setattr(sources.store, "read_states", read_states)
+    monkeypatch.setattr(sources.store, "write_state", write_state)
+    check = KnowledgeSourceCheckInput(org="org", namespace="team", name="workspace")
+    refused = await sources.handle_knowledge_source_check(check)
+    assert not refused.reachable
+    assert refused.summary.startswith(
+        "upstream_disabled: the upstream API is turned off (accessnotconfigured)"
+    )
+    passed = await sources.handle_knowledge_source_check(check)
+    assert passed.reachable
+    assert passed.summary.startswith("the delegated read-only authority was accepted")
+    assert passed.summary.endswith("sync the source now to try it again")
+    assert writes == []

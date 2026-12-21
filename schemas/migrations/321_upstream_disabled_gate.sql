@@ -1,0 +1,6 @@
+-- No statement: this file raises the build's schema version past the first build that
+-- takes a source worker's commit with the error code `upstream_disabled` and its
+-- `disabled_action` (`UPSTREAM_DISABLED_MIGRATION` in server/knowledge/domain/sources.py).
+-- A claim lists `upstream_disabled` among its `server_features`, which lets a worker send
+-- the code, only once every live process runs this version (`machines.fleet_at`): an
+-- older build refuses a commit with an error code it does not know.

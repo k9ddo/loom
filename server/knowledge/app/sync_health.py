@@ -19,6 +19,7 @@ import logging
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
+from typing import Any
 
 from server.core import upstream_budget
 from server.core.ch import query_tag
@@ -142,22 +143,35 @@ def health_rows(
     source absent from it has none) and its budget pauses (`pauses`, by source id; an
     absent id has none), its bound from the settings. No I/O: a caller that holds the
     states reads nothing again."""
-    interval_s = int(settings.knowledge_source_sync_interval_seconds)
-    age_factor = settings.knowledge_source_age_objective_factor
-    out: dict[str, SourceHealth] = {}
+    details: dict[str, dict[str, Any]] = {}
     for src in sources:
         state = states.get((src.namespace, src.name))
-        # A stored state that is no JSON object, or an empty one, says nothing: unread.
-        detail = json_object(state.get("detail", "")) if state else {}
-        out[src.source_id] = source_state(
+        details[src.source_id] = json_object(state.get("detail", "")) if state else {}
+    return health_of_details(sources, details, pauses, now)
+
+
+def health_of_details(
+    sources: Sequence[KnowledgeSource],
+    details: Mapping[str, dict[str, Any]],
+    pauses: Mapping[str, datetime | None],
+    now: datetime,
+) -> dict[str, SourceHealth]:
+    """`health_rows` over the sync-state details its caller already decoded (`details`, by
+    source id), for a caller that reads them again."""
+    interval_s = int(settings.knowledge_source_sync_interval_seconds)
+    age_factor = settings.knowledge_source_age_objective_factor
+    # A stored state that is no JSON object, or an empty one, says nothing: unread.
+    return {
+        src.source_id: source_state(
             src,
-            detail or None,
+            details.get(src.source_id) or None,
             now=now,
             sync_interval_s=interval_s,
             age_factor=age_factor,
             budget_paused_until=pauses.get(src.source_id),
         )
-    return out
+        for src in sources
+    }
 
 
 async def health_of(org: str, sources: Sequence[KnowledgeSource]) -> dict[str, SourceHealth]:

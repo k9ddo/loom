@@ -129,6 +129,10 @@ ACCESS_LISTS_MIGRATION = 306
 # retires the entries a switch queues and starts no turn while either home holds one. A
 # source is switched only once every live process runs it.
 ACCESS_SWITCH_MIGRATION = 311
+# The migration whose build first takes a worker commit's error code `upstream_disabled`:
+# a claim lists the word only once every live process runs it, since an older build
+# refuses the commit, and the turn's ending is lost until its claim lapses.
+UPSTREAM_DISABLED_MIGRATION = 321
 # A follow item's patterns: a channel name's characters, `*` and `?`, and no class.
 MAX_FOLLOW_GLOBS = 20  # not a setting: the add and update ops' wire contract
 MAX_GLOB_CHARS = 100  # not a setting: the add and update ops' wire contract
@@ -1144,8 +1148,9 @@ BUDGET_UNAVAILABLE = "upstream_budget_unavailable"
 # stopped, which charged no item and tries again once the hold ends.
 PASSED_STATUSES = ("", "ok", "provider_removed", BUDGET_UNAVAILABLE, "dependency_hold")
 # A turn's status when the upstream answered that its admin turned the API off: no turn
-# runs until an admin updates the source or asks for a sync, or a check or probe passes
-# (`clear_disabled`). The state's `disabled` names the reason and what an admin does.
+# runs until an admin updates the source or asks for a sync, or a check or probe of the
+# API the turns call passes (`clear_disabled`). The state's `disabled` names the reason
+# and what an admin does.
 UPSTREAM_DISABLED = "upstream_disabled"
 
 # The files of one source whose write a required regression suite holds are recorded
@@ -1202,8 +1207,8 @@ SYNC_FIELDS: dict[str, type] = {
     # turn waits for.
     "failed_counts": dict,
     "dependency_hold": dict,
-    # With `UPSTREAM_DISABLED`: {reason, action, at}; and the last passing check of the
-    # source's upstream, {status, at, failures, reason}.
+    # With `UPSTREAM_DISABLED`: {reason, action, at}; and the passing check that released
+    # the source from it, {status, at, failures, reason}.
     "disabled": dict,
     "probe": dict,
 }
@@ -1449,6 +1454,7 @@ __all__ = [
     "SYNC_STATE_COPY",
     "SYNC_WORKER_ACTOR",
     "UPSTREAM_DISABLED",
+    "UPSTREAM_DISABLED_MIGRATION",
     "AccessRefused",
     "AccessRule",
     "KnowledgeSource",

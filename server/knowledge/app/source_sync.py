@@ -759,26 +759,29 @@ async def run_sync(
     if full:
         for src in usable:
             await source_ops.request_full_sync(src)
-    # One read serves the turns' order and every active source's freshness.
-    states = await _states(active)
+    # One read serves the turns' order and every active source's freshness, and each
+    # state's detail is decoded once for all of them.
+    details = {
+        key: json_object(state.get("detail", "")) for key, state in (await _states(active)).items()
+    }
     if not org and not only:
-        _publish_freshness(active, states)
+        _publish_freshness(active, details)
     if (hold := dependency_holds.held_shared()) is not None:
         return _held(result, hold)
-    mirrored = [s for s in usable if _mirrored(s) and _released(states, s)]
+    mirrored = [s for s in usable if _mirrored(s) and _released(details, s)]
     if mirrored:
         # Until a third of the pass's start window; the namespace sources then have the
         # rest of the pass's own budget, and their document bound is their own.
-        await _sync_mirrored(mirrored, states, run.budget, result)
+        await _sync_mirrored(mirrored, details, run.budget, result)
     now = datetime.now(UTC)
     usable = [s for s in usable if not _mirrored(s)]
-    held_back = {_cursor_of(s) for s in usable if _upstream_held(states, s, now)}
-    usable = [s for s in usable if _cursor_of(s) not in held_back and _released(states, s)]
+    held_back = {_cursor_of(s) for s in usable if _upstream_held(details, s, now)}
+    usable = [s for s in usable if _cursor_of(s) not in held_back and _released(details, s)]
     asked = sorted(
-        (s for s in usable if _requested(states, s)),
-        key=lambda s: _requested(states, s),
+        (s for s in usable if _requested(details, s)),
+        key=lambda s: _requested(details, s),
     )
-    rest = [s for s in usable if not _requested(states, s)]
+    rest = [s for s in usable if not _requested(details, s)]
     order = asked + rotate_to(rest, pass_context.resume_cursor(), key=_cursor_of)
     result.sources = len(order) + len(mirrored)
     await _sync_order(order, len(asked), rest, run, result)
@@ -807,27 +810,31 @@ def _held(result: PassResult, hold: dependency_holds.Hold) -> PassResult:
     return result
 
 
-def _publish_freshness(active: list[KnowledgeSource], states: dict[str, dict[str, str]]) -> None:
+def _publish_freshness(active: list[KnowledgeSource], details: dict[str, dict[str, Any]]) -> None:
     """Publish the sources' freshness for the gauges; a failure stops nothing."""
     try:
-        source_freshness.publish(active, states, datetime.now(UTC))
+        source_freshness.publish(active, details, datetime.now(UTC))
     except Exception as e:  # noqa: BLE001 — freshness telemetry must not stop the sync pass
         log.debug("knowledge_source_sync: freshness not published: %s", e)
 
 
-def _released(states: dict[str, dict[str, str]], src: KnowledgeSource) -> bool:
+def _detail_of(details: dict[str, dict[str, Any]], src: KnowledgeSource) -> dict[str, Any]:
+    """The source's sync-state detail as the pass decoded it; {} without a state."""
+    return details.get(_cursor_of(src)) or {}
+
+
+def _released(details: dict[str, dict[str, Any]], src: KnowledgeSource) -> bool:
     """Whether no upstream API its admin turned off keeps the source waiting for an admin
     (`disabled_released`). Such a source does not keep the pass from going idle: only an
     admin's act turns it again."""
-    detail = json_object(states.get(_cursor_of(src), {}).get("detail", ""))
-    return disabled_released(detail, src.updated_at)
+    return disabled_released(_detail_of(details, src), src.updated_at)
 
 
-def _upstream_held(states: dict[str, dict[str, str]], src: KnowledgeSource, now: datetime) -> bool:
+def _upstream_held(details: dict[str, dict[str, Any]], src: KnowledgeSource, now: datetime) -> bool:
     """Whether the source's last turn held its upstream past `now` and no sync was asked
     for since the hold began: a person's request ends an upstream hold. The hold is never
     longer than `failures.HOLD_MAX_S`, so the source turns again within a pass or two."""
-    detail = json_object(states.get(_cursor_of(src), {}).get("detail", ""))
+    detail = _detail_of(details, src)
     held = detail.get("dependency_hold")
     if not isinstance(held, dict) or held.get("dependency") != "upstream":
         return False
@@ -949,7 +956,7 @@ async def _slack_lane(
 
 async def _sync_mirrored(
     mirrored: list[KnowledgeSource],
-    states: dict[str, dict[str, str]],
+    details: dict[str, dict[str, Any]],
     whole: PassBudget,
     result: PassResult,
 ) -> None:
@@ -966,8 +973,7 @@ async def _sync_mirrored(
     )
 
     def synced_at(src: KnowledgeSource) -> str:
-        detail = json_object(states.get(_cursor_of(src), {}).get("detail", ""))
-        return str(detail.get("last_synced_at") or "")
+        return str(_detail_of(details, src).get("last_synced_at") or "")
 
     order = _in_turn(mirrored, synced_at)
     turns = InFlight(settings.knowledge_source_worker_turn_concurrency)
@@ -1064,9 +1070,8 @@ async def _states(found: list[KnowledgeSource], *, maps: bool = False) -> dict[s
     return {source_key(*key): state for key, state in states.items()}
 
 
-def _requested(states: dict[str, dict[str, str]], src: KnowledgeSource) -> str:
-    detail = json_object(states.get(_cursor_of(src), {}).get("detail", ""))
-    return str(detail.get("requested_at") or "")
+def _requested(details: dict[str, dict[str, Any]], src: KnowledgeSource) -> str:
+    return str(_detail_of(details, src).get("requested_at") or "")
 
 
 def _turn_operation(worker: str) -> str:

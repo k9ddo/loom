@@ -100,7 +100,8 @@ class SourceFreshness:
 
 
 # Set by the sync pass (`source_freshness.publish`) and cleared when this process stops
-# running it; None exports no series.
+# running it; None exports no series. Replaced whole and never changed in place, so the
+# callbacks read it without a lock.
 _source_freshness: SourceFreshness | None = None
 
 # When the next compaction pass is due, an interval after the start of the last one with
@@ -1843,16 +1844,13 @@ def set_source_freshness(
     """Publish the sources' freshness by kind: the oldest last success, and each counted
     source's deadline, sorted (Unix seconds)."""
     global _source_freshness
-    snapshot = SourceFreshness(dict(oldest_by_kind), dict(deadlines_by_kind))
-    with _worker_failure_lock:
-        _source_freshness = snapshot
+    _source_freshness = SourceFreshness(dict(oldest_by_kind), dict(deadlines_by_kind))
 
 
 def clear_source_freshness() -> None:
     """Stop exporting the sources' freshness: this process runs no more sync passes."""
     global _source_freshness
-    with _worker_failure_lock:
-        _source_freshness = None
+    _source_freshness = None
 
 
 def _source_success_age(_options: Any) -> Any:

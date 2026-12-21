@@ -61,8 +61,11 @@ def _state(**detail: Any) -> dict[str, str]:
 
 
 def _publish(sources: list[KnowledgeSource], states: dict[str, dict[str, str]]) -> Any:
+    """Publish `sources` from their stored `states` (by name), decoded as the pass does."""
     keyed = {
-        source_key(s.org, s.namespace, s.name): states[s.name] for s in sources if s.name in states
+        source_key(s.org, s.namespace, s.name): json.loads(states[s.name]["detail"])
+        for s in sources
+        if s.name in states
     }
     source_freshness.publish(sources, keyed, NOW)
     return metrics_gauges._source_freshness
@@ -119,20 +122,23 @@ def test_a_source_held_by_a_dependency_past_its_bound_is_behind() -> None:
 
 
 def test_a_source_that_never_succeeded_counts_from_its_registration() -> None:
-    """Fails when a source failing since it was added, or one no turn wrote a state for,
-    is dated by its last failed turn, or never reads behind."""
+    """Fails when a source failing since it was added, one no turn wrote a state for, or
+    one whose add wrote an empty state, is dated by its last failed turn, or never reads
+    behind."""
     failing, unturned = _src("failing", created=BOUND + 60), _src("unturned", created=BOUND + 30)
-    young = _src("young", created=60)
+    added, young = _src("added", created=BOUND + 20), _src("young", created=60)
     states = {
         failing.name: _state(status="failed", last_synced_at=_ago(10)),
+        added.name: _state(),
         young.name: _state(status="failed", last_synced_at=_ago(10)),
     }
-    snapshot = _publish([failing, unturned, young], states)
+    sources = [failing, unturned, added, young]
+    snapshot = _publish(sources, states)
     assert snapshot.oldest_by_kind == {"gdrive": failing.created_at.timestamp()}
     assert snapshot.deadlines_by_kind["gdrive"] == tuple(
-        sorted(s.created_at.timestamp() + BOUND for s in (failing, unturned, young))
+        sorted(s.created_at.timestamp() + BOUND for s in sources)
     )
-    assert _behind() == {"gdrive": 2}
+    assert _behind() == {"gdrive": 3}
 
 
 def test_a_failing_source_counts_from_its_last_ok_turn() -> None:

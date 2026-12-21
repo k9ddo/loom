@@ -12935,6 +12935,37 @@ in ClickHouse as before.
      that a version 2 reader answers a version 3 list as missing, and the mixed-version
      gate checks both directions on both ops.
 
+593. **An upstream that turned its API off** (`321_upstream_disabled_gate.sql`, no
+     statement; `sources.UPSTREAM_DISABLED_MIGRATION`; the sync status
+     `upstream_disabled` and the sync-state keys `disabled`, `probe` and `last_ok_at`;
+     `upstream_disabled` in the `server_features` of `knowledge.source.worker.claim`
+     answers). N-1 reads the status `upstream_disabled` as one it does not know: its
+     health reads `unknown`, its sync pass does not skip the source and its claims offer
+     a worker source again, so while N-1 leads the pass a disabled source turns once a
+     pass and ends as N-1 reads the 403, a refused credential on the listing or an item's
+     own refusal, until N's next turn records `upstream_disabled` again. A source a
+     passing check released has the status `""` and a request, which N-1 reads as a
+     requested source not synced since, and turns. N-1's native turn and its worker
+     commit carry `last_ok_at`, `disabled` and `probe` through their merge without
+     moving them, and N shows `disabled` only beside the status `upstream_disabled`.
+     N-1's turn of a mirrored source writes the source's namespace row with its request
+     and codes alone and drops the three keys, so until N's next ok turn of it a failing
+     mirrored source is dated from its registration and may raise
+     `LoomSourceSyncBehind`. A worker commits `error: upstream_disabled` only after a
+     claim answer that lists the word, and N-1 refuses an error code it does not know
+     with a 422, so N lists the word only once `machines.fleet_at_cached` says every live
+     replica runs the migration: no commit an N claim led to carries the code to N-1.
+     `disabled_action` alone N-1 names in `ignored_args`. On a rollback an N replica
+     reads the fleet up to `FLEET_CACHE_S` (30 s) late, so for that long a worker may
+     send the code to an N-1 replica, which refuses the commit: the turn's ending is
+     lost until its claim lapses and the source is offered again. An N-1 replica answers
+     Health → Sources rows without `status`, `disabled` and `dependency_hold`, and the
+     dashboard's State cell then shows the row's error. A rollback leaves the three keys
+     and some statuses `upstream_disabled`: N-1 carries the keys and turns such a source
+     at its next pass. `tests/unit/test_source_worker_ops.py` checks the gate and
+     `tests/unit/test_source_state_round_trip.py` the writers that carry the keys; the
+     mixed-version gate does not check this rule.
+
 ## What checks them
 
 `scripts/gates/mixed_version.py` (`make test-mixed-version`, the `mixed-version` CI job)

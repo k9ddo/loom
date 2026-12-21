@@ -347,15 +347,20 @@ offers it to a worker, until an admin acts:
 
 - **An update or a sync request** after the answer lets the next pass run the source; the
   status stays until that turn writes the source's real one.
-- **A passing check** (`knowledge.source.check`) clears the status, records the check as
-  the source's probe and records a sync request in the same write; a request already waiting
-  stands as it is, so an update's full request or a retry request is never narrowed. A
-  check that meets the API still off writes nothing and says so.
+- **A passing check** (`knowledge.source.check`) whose probe reads the API the source's
+  turns call clears the status, records the check as the source's probe and records a
+  sync request in the same write; a request already waiting stands as it is, so an
+  update's full request or a retry request is never narrowed. That is the check of a
+  source with a stored credential, and of a connected source by its owner. A crawl
+  source's check, and an administrator's check of another person's connected source,
+  try the credential alone: they release nothing, and their answer says to sync the
+  source now. A check that meets the API still off writes nothing and says so.
 
-A check, and the probes of `add`, `update` and `rotate`, word a disabled API as "the
-upstream API is turned off" with what an admin does (422 `SOURCE_UNREACHABLE`, reason
-`upstream_disabled`, for a request), never as a refused credential. An unreadable `at`
-releases the source, so a corrupt record never stops it for good.
+A check of any credential mode, and the probes of `add`, `update` and `rotate`, word a
+disabled API as "the upstream API is turned off" with what an admin does (422
+`SOURCE_UNREACHABLE`, reason `upstream_disabled`, for a request), never as a refused
+credential. The default action asks for a sync, which releases a source of every mode.
+An unreadable `at` releases the source, so a corrupt record never stops it for good.
 
 ## Blue/green rollback
 

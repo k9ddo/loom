@@ -10645,7 +10645,7 @@ export interface KnowledgeSourceSync {
   dependency_hold?: DependencyHoldOut | null;
   /** With status upstream_disabled: the reason, what an admin does and when it was recorded; null otherwise. */
   disabled?: KnowledgeSourceDisabled | null;
-  /** The last passing check of the source's upstream: {status, at, failures, reason}; null before one. */
+  /** The passing check that released the source from upstream_disabled: {status, at, failures, reason}; null before one. */
   probe?: Record<string, string | number> | null;
   /** The source's failed items by class; null before a turn that read its waits, and for a source whose copies are in a mirror. */
   failed_counts?: FailedCountsOut | null;

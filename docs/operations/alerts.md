@@ -1165,9 +1165,9 @@ Causes and remedies:
 - A failing status (`failed`, `credential_invalid`, `needs_reconnect`, `blocked`): the
   status and error name it; rotate the credential, reconnect, or fix what the error says.
 - `upstream_disabled`: the upstream's admin turned its API off. No turn runs until a
-  namespace admin updates the source or asks for a sync, or a check of the source passes
-  (`loom knowledge source check`). Ask an admin of the upstream account to turn the API
-  back on, then check the source.
+  namespace admin updates the source or asks for a sync, or a check of the source that
+  reads the upstream API passes (`loom knowledge source check`). Ask an admin of the
+  upstream account to turn the API back on, then sync the source now.
 - A held dependency (`dependency_hold`): the embedder, an extractor, a store or the
   upstream did not answer, and the turns charge no item while the hold lasts
   ([a dependency that is down](../architecture/failure-and-recovery.md#document-ingest-and-source-sync-while-a-dependency-is-down)).

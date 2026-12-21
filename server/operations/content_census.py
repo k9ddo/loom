@@ -990,7 +990,7 @@ NOT_CONTENT: dict[str, str] = {
     "server.knowledge.api.models_sources:KnowledgeSourceSync.extract_error": "enum",
     "server.knowledge.api.models_sources:KnowledgeSourceSync.outside_bound": "enum",
     "server.knowledge.api.models_sources:KnowledgeSourceSync.paused_until": "time",
-    "server.knowledge.api.models_sources:KnowledgeSourceSync.probe": "not_content:the last passing check's status, time, failure count and reason code",
+    "server.knowledge.api.models_sources:KnowledgeSourceSync.probe": "not_content:the releasing check's status, time, failure count and reason code",
     "server.knowledge.api.models_sources:KnowledgeSourceSync.reader_stats": "count",
     "server.knowledge.api.models_sources:KnowledgeSourceSync.revoked_since": "time",
     "server.knowledge.api.models_sources:KnowledgeSourceSync.unconverted_reasons": "error",

@@ -198,7 +198,9 @@ async def check(source: KnowledgeSource) -> KnowledgeSourceCheckOutput:
             return KnowledgeSourceCheckOutput(
                 name=source.name,
                 reachable=True,
-                summary="the connected credential was accepted",
+                summary=await source_ops.credential_checked(
+                    source, "the connected credential was accepted"
+                ),
                 checked_at=source_ops._now_iso(),
             )
 
@@ -222,6 +224,8 @@ async def check(source: KnowledgeSource) -> KnowledgeSourceCheckOutput:
                 summary="the connected source is unavailable",
                 checked_at=checked_at,
             )
+        # The owner's probe reads the API the source's turns call.
+        await source_ops.release_disabled(source, checked_at)
         return KnowledgeSourceCheckOutput(
             name=source.name,
             reachable=True,

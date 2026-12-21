@@ -388,6 +388,7 @@ def test_the_journal_files() -> None:
         "318_live_handles.sql",
         "319_code_paths_staging.sql",
         "320_ingestion_failure_class.sql",
+        "321_upstream_disabled_gate.sql",
     ]
 
 

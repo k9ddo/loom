@@ -111,9 +111,10 @@ _TOO_LARGE_REASONS = {"exportsizelimitexceeded"}
 # reason: `_rate_limited` reads a 403 first.
 _DISABLED_REASONS = frozenset({"accessnotconfigured", "service_disabled"})
 # What an admin does about a disabled API, when the upstream's mapping names nothing else.
+# A sync request releases a source of every credential mode; a check releases only one
+# whose probe reads the API the turns call.
 DEFAULT_ACTION = (
-    "Ask an admin of the upstream account to turn the API back on, then check the source "
-    "or sync it now."
+    "Ask an admin of the upstream account to turn the API back on, then sync the source now."
 )
 
 

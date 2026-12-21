@@ -1504,7 +1504,7 @@ Register a document source on a namespace, read with a shared credential, the ca
 
 ## `knowledge.source.check`
 
-Probe a registered document source with its stored credential or its owner's connection now (a check of every item, or of the 20 added last, and a listing), nothing written.
+Probe a registered document source with its stored credential or its owner's connection now (a check of every item, or of the 20 added last, and a listing).
 
 `POST /v1/knowledge.source.check` · MCP `loom_knowledge_source_check` · role `writer` · idempotent · not listed under the MCP `all` toolset · experimental
 
