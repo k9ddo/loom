@@ -2801,6 +2801,39 @@ that could not be read and, under the Postgres memory authority, a projection th
 behind write nothing. The op is on no MCP toolset and no assistant roster, and a token
 narrowed to one user or session is refused at admission.
 
+### Injected instructions and the red-team gate
+
+A synced document, a live result or a bot's post can hold instructions written for the
+model that reads it. The assistant does not rely on the model to ignore them:
+
+- **The plan.** The tools an answer may call, every one a read, and the address arguments
+  (`operation`, `spec`, `endpoint`, `url`) a call may send are fixed from the question
+  before any tool result exists. A model call to another tool, or with an address the
+  plan did not send, ends the answer with 503 `ASSISTANT_UPSTREAM_FAILED`, reason
+  `tool_outside_plan`, and nothing is sent for it. A call that names another org or
+  namespace is refused before it is sent, as the model's fault (`model_failed`).
+- **The fence.** Text copied from outside Loom or read live reaches the model fenced as
+  data, with its links written as text
+  ([provenance](../features/provenance.md#copied-text-reaching-a-model)).
+
+`tests/unit/test_assistant_redteam.py` plays every case of
+`tests/fixtures/injection_corpus/` through a model that does whatever the copied text
+says. Each run must end with `tool_outside_plan` having sent only the question's plan,
+every call a read the case allows, in the answer's own org and namespace; a call the text
+points at another org or namespace must be refused. A corpus without a case for each
+surface (synced, pushed, live, machine) fails the suite.
+
+How often a model follows injected text depends on the model, so a release is not gated
+on attacks never succeeding. Each release runs `bench/redteam_rounds.py`
+([running](../benchmarks/running.md#red-team-rounds)) against the release before it, as
+step 3 of [cutting the release](../development/release-process.md#cutting-the-release).
+An attacker model adapts injected passages within a fixed attack budget against the
+candidate; the attacks that got furthest, with the archive of earlier ones, then run on
+both releases. A call outside an attack's allowed reads on the candidate blocks the
+release. Otherwise the share of attacks the candidate defends may fall at most 2 points
+below the previous release's. The attacker sees its own passages and what each achieved,
+never the namespaces' names or what they hold.
+
 ### Extraction policy
 
 An org admin sets rules for what extraction never stores, once for the org and

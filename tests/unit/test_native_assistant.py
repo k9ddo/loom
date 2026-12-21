@@ -727,8 +727,9 @@ def test_model_cannot_expand_the_tool_roster(
                 yield ""
 
     monkeypatch.setattr(model, "model_for", lambda *_: Replay())
-    with pytest.raises(AssistantUpstreamError, match="outside"):
+    with pytest.raises(AssistantUpstreamError, match="outside") as refused:
         run()
+    assert refused.value.extra["reason"] == "tool_outside_plan"
     assert len(offline) == 2
 
 

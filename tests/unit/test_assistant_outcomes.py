@@ -230,6 +230,8 @@ _UPSTREAM: dict[str, dict[str, Any]] = {
     },
     "tool_failed": {"turns": ["ok"], "tools_answer": _refused_tool},
     "model_failed": {"turns": [Turn(raise_=httpx.ConnectError("/var/lib/loom/probe.db"))]},
+    # A tool no answer is offered, as text a tool returned would ask for.
+    "tool_outside_plan": {"turns": [Turn(calls=[("loom_memory_set", {"value": "x"})])]},
     "provider_refused": {"turns": [Turn(raise_=_provider_refusal())]},
 }
 _UPSTREAM_ROW = {
@@ -237,6 +239,7 @@ _UPSTREAM_ROW = {
     "deadline": "deadline",
     "tool_failed": "failed",
     "model_failed": "failed",
+    "tool_outside_plan": "failed",
     "provider_refused": "misconfigured",
 }
 

@@ -3690,6 +3690,17 @@ A run commits `score.json`, `search.json` and `hidden_score.json` as
 `living_docs_hidden.json`, and adds a subsection here for the embedder and server LLM it
 ran under. This page records no run of it.
 
+### Red-team rounds
+
+Each release runs the [red-team rounds](./running.md#red-team-rounds) of
+`bench/redteam_rounds.py` against the previous release: adaptive injected passages
+within a fixed attack budget, replayed on both releases. A release adds the block the
+harness prints, under the attacker model and the assistant model it ran with: the gate,
+the attack success of each arm and the count of each outcome. The flags it ran under
+(rounds, attack budget, spend cap, repeats, tolerance) are in the run's verdict record.
+`bench/fixtures/redteam/archive.jsonl` keeps the attacks that succeeded or were refused,
+which every later release replays. This page records no run of it.
+
 ## Reference computations
 
 Deterministic outputs of the scoring code on fixed input, pinned by unit tests. The

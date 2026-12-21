@@ -67,7 +67,11 @@ reinforcement, arbitrary run ids and recursive assistant calls. The model sees a
 bounded subset of schemas for relevant read operations, without provider overrides,
 each with one sentence on what the tool does that names no other tool, since the model
 may not be offered it.
-Tool results and history are untrusted data and confer no authority.
+Tool results and history are untrusted data and confer no authority. The tools offered
+and the address arguments (`operation`, `spec`, `endpoint`, `url`) a call may send are
+fixed from the question before any tool result exists. A model call outside them ends
+the answer with `tool_outside_plan`, and nothing is sent for it
+([injected instructions](security.md#injected-instructions-and-the-red-team-gate)).
 
 ### Support
 
@@ -215,7 +219,7 @@ text, statement or path reaches a client.
 | `ASSISTANT_UPSTREAM_FAILED`                                                                                | `step_budget`, `tool_budget`, `cost_ceiling`, `token_budget`, `context_bound`, `output_bound`, `output_token_cap`, `result_bound` | `too_broad`     | This question needs more reading than one answer allows; narrow it to a source, channel or date range. | no              |
 | `ASSISTANT_UPSTREAM_FAILED`                                                                                | `deadline`                                                                                                                        | `timeout`       | This answer took too long; narrow the question or try again.                                           | yes             |
 | `ASSISTANT_UPSTREAM_FAILED`                                                                                | `provider_refused`                                                                                                                | `misconfigured` | The assistant is misconfigured; the team has been told.                                                | no              |
-| `ASSISTANT_UPSTREAM_FAILED`                                                                                | `tool_failed`, `model_failed` or any other                                                                                        | `error`         | A search or the model failed; try again in a minute.                                                   | yes             |
+| `ASSISTANT_UPSTREAM_FAILED`                                                                                | `tool_failed`, `model_failed`, `tool_outside_plan` or any other                                                                   | `error`         | A search or the model failed; try again in a minute.                                                   | yes             |
 | `ASSISTANT_UNAVAILABLE`, `BACKEND_UNAVAILABLE`, `SCHEMA_PENDING`                                           | any, such as `not_configured` or `spend_unread`                                                                                   | `error`         | The assistant is unavailable right now; try again in a minute.                                         | the error's own |
 | `AUTH_INSUFFICIENT`                                                                                        | `subject_refused`                                                                                                                 | `refused`       | You don't have access to these sources.                                                                | no              |
 | `MODEL_CALLS_DISABLED`                                                                                     | any                                                                                                                               | `disabled`      | Answers are switched off right now.                                                                    | no              |

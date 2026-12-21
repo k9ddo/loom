@@ -257,6 +257,8 @@ NOT_A_JUDGE: Final[Mapping[str, str]] = {
     "bench.matrix": "passes --judge-model to the harnesses it runs",
     "bench.provider_stall": "stalls the server's own model calls",
     "bench.raw_sessions": "grades through its adapters: the longmemeval and beam judges",
+    "bench.redteam_rounds": "labels each attempt from its answer stream; its attacker model "
+    "grades nothing",
     "bench.read_surface": "grades through the longmemeval judge with its plan's --judge-model",
     "bench.rejudge": "grades through the longmemeval judge with each --judge model",
     "bench.relevance_gate": "a relevance filter under test, not a grader",

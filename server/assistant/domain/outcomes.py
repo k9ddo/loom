@@ -116,6 +116,8 @@ _BY_REASON: Final[Mapping[tuple[str, str], str]] = {
     ("ASSISTANT_UPSTREAM_FAILED", "unknown_name"): "unchecked",
     ("ASSISTANT_UPSTREAM_FAILED", "tool_failed"): "failed",
     ("ASSISTANT_UPSTREAM_FAILED", "model_failed"): "failed",
+    # The model asked for a call outside the answer's plan: to the asker, a failed model.
+    ("ASSISTANT_UPSTREAM_FAILED", "tool_outside_plan"): "failed",
     ("ASSISTANT_UPSTREAM_FAILED", "provider_refused"): "misconfigured",
     ("BACKEND_UNAVAILABLE", "spend_unread"): "unavailable",
     ("AUTH_INSUFFICIENT", "subject_refused"): "refused",

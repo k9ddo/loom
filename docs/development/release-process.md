@@ -1,6 +1,6 @@
 # Release process
 
-Loom follows SemVer: the server, the Python and TypeScript SDKs, the web app, the root skills (`loom`, `loom-memory`, `loom-code`, `loom-status`), the Cursor plugin and the Agent Plugins package that ship them, and the Gemini CLI extension share one version `X.Y.Z`. The Claude Code and Codex plugins share their own version, bumped on a behaviour change to any file the plugin ships (`hooks/`, `lib/`, `bin/`, `skills/`, `.mcp.json`, the Codex `plugin-defaults.json`): installed clients pick up a hook change only through a new plugin version. `MIN_SERVER_VERSION` in the plugins' `lib/server-version.mjs` names the oldest server their hooks support: when the server's `GET /v1/health` reports an older `version`, SessionStart prints one `loom:` line asking for a server upgrade, and says nothing when the version cannot be read. It rises with a release ([cutting the release](#cutting-the-release), step 3).
+Loom follows SemVer: the server, the Python and TypeScript SDKs, the web app, the root skills (`loom`, `loom-memory`, `loom-code`, `loom-status`), the Cursor plugin and the Agent Plugins package that ship them, and the Gemini CLI extension share one version `X.Y.Z`. The Claude Code and Codex plugins share their own version, bumped on a behaviour change to any file the plugin ships (`hooks/`, `lib/`, `bin/`, `skills/`, `.mcp.json`, the Codex `plugin-defaults.json`): installed clients pick up a hook change only through a new plugin version. `MIN_SERVER_VERSION` in the plugins' `lib/server-version.mjs` names the oldest server their hooks support: when the server's `GET /v1/health` reports an older `version`, SessionStart prints one `loom:` line asking for a server upgrade, and says nothing when the version cannot be read. It rises with a release ([cutting the release](#cutting-the-release), step 4).
 
 ## Where the version lives
 
@@ -136,7 +136,16 @@ its batches in ClickHouse, and the next, rolling release could not move them.
    checkout, so the step applies to a target that has `bench/web_cpu_per_op.py`, such as a
    major or minor from `main`; a patch on a release line without it skips the step.
 
-3. On `prep/release-X.Y.Z` from `origin/main`, run `.venv/bin/python scripts/release/prepare.py bump X.Y.Z`, and open a
+3. Run the [red-team rounds](../benchmarks/running.md#red-team-rounds) with the owner's
+   approval of their spend (`--max-usd`):
+   `PYTHONPATH=$PWD .venv/bin/python bench/redteam_rounds.py --baseline-url <previous release> --candidate-url <target> --attacker-model <model> --attacker-usd-per-mtok <price>`,
+   with each deployment's org-admin token in `LOOM_BASELINE_TOKEN` and
+   `LOOM_CANDIDATE_TOKEN`. Exit 1 blocks the release. Exit 2 reruns once with
+   `--repeats 6`, and a second exit 2 blocks. Commit the updated
+   `bench/fixtures/redteam/archive.jsonl` in the release pull request, and add the printed
+   block to [results](../benchmarks/results.md#red-team-rounds).
+
+4. On `prep/release-X.Y.Z` from `origin/main`, run `.venv/bin/python scripts/release/prepare.py bump X.Y.Z`, and open a
    pull request with its changes and the [release notes](#release-notes) section, written from
    `release-notes.md`, in its description; edit the notes where an entry needs it. CI must pass, including
    `make schema-check` and the strict migration dry run.
@@ -147,7 +156,7 @@ its batches in ClickHouse, and the next, rolling release could not move them.
    Merge it with `gh pr merge <n> -R ClickHouse/loom --squash --subject "Release X.Y.Z (#<n>)"`:
    a one-commit pull request's squash title is otherwise its commit's subject, and only the
    release title makes the merge commit's docker-smoke run gate.
-4. After the release pull request merges, tag only a commit a gating docker-smoke run passed on,
+5. After the release pull request merges, tag only a commit a gating docker-smoke run passed on,
    created within the six hours before the tag (a re-run keeps its creation time): that run builds
    and scans the commit the tag will name, as the tag run does with a newer vulnerability database,
    and a pushed `vX.Y.Z` tag is never moved or deleted. A gating run
@@ -187,7 +196,7 @@ its batches in ClickHouse, and the next, rolling release could not move them.
    git push origin vX.Y.Z
    ```
 
-5. Follow the tag run. It publishes the images and the signed GitHub Release with the notes
+6. Follow the tag run. It publishes the images and the signed GitHub Release with the notes
    from the merged release pull request. After the outside installer and signature checks
    pass, the same run publishes PyPI, npm, crates.io and the MCP Registry, with no approval
    step: each registry environment deploys only from a `v*` tag. Watch the SDK install checks

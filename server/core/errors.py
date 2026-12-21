@@ -1990,6 +1990,9 @@ UpstreamReason = Literal[
     # A tool call or the model failed.
     "tool_failed",
     "model_failed",
+    # The model asked for a call outside the answer's plan, a tool it was not offered or
+    # an address the plan did not send: what text a tool returned may have chosen.
+    "tool_outside_plan",
     # The model provider refused the request itself: only a configuration change ends it.
     "provider_refused",
 ]
@@ -2012,9 +2015,11 @@ class AssistantUpstreamError(LoomServerError):
     `context_bound`, `output_bound`, `output_token_cap`, `result_bound`), the answer ran
     past its deadline (`deadline`), its sources or names could not be checked
     (`unverified_citation`, `unknown_name`), a tool call or the model failed
-    (`tool_failed`, `model_failed`), or the model provider refused the request itself
-    (`provider_refused`). `retryable` follows the reason: false for a bound and for a
-    provider's refusal (category `configuration`), true otherwise, with `retry_after_s` 5.
+    (`tool_failed`, `model_failed`), the model asked for a call outside the answer's plan,
+    which nothing was sent for (`tool_outside_plan`), or the model provider refused the
+    request itself (`provider_refused`). `retryable` follows the reason: false for a bound
+    and for a provider's refusal (category `configuration`), true otherwise, with
+    `retry_after_s` 5.
     Each answer spends model budget, so clients ask again explicitly rather than retrying
     it."""
 

@@ -303,10 +303,12 @@ def _arguments(
 ) -> dict[str, Any]:
     """The arguments of a model's tool call: refused for a tool outside the answer's
     offered set, fixed before any tool result existed, a reused call id, arguments that
-    are no object, and an address argument (`_ADDRESS_ARGS`) the plan did not send."""
+    are no object, and an address argument (`_ADDRESS_ARGS`) the plan did not send. A
+    call outside the plan, a tool or an address, is what text a tool returned may have
+    chosen: it ends the answer with `tool_outside_plan`, and nothing is sent for it."""
     if call.name not in offered:
         raise AssistantUpstreamError(
-            "the model requested a tool outside its context", reason="model_failed"
+            "the model requested a tool outside its context", reason="tool_outside_plan"
         )
     if call.id in seen:
         raise AssistantUpstreamError("the model reused a tool call id", reason="model_failed")
@@ -320,7 +322,9 @@ def _arguments(
         ) from e
     for key in _ADDRESS_ARGS:
         if key in arguments and str(arguments[key]) not in (planned or {}).get(key, ()):
-            raise AssistantUpstreamError("this answer cannot call that tool", reason="model_failed")
+            raise AssistantUpstreamError(
+                "this answer cannot call that tool", reason="tool_outside_plan"
+            )
     seen.add(call.id)
     return arguments
 

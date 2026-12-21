@@ -27,6 +27,8 @@ from tests.unit.clock_fake import ManualClock, idle_time
 
 # What a tool call answers: its structured result, or the response the transport sends.
 ToolAnswer = Callable[[str, dict[str, Any]], "dict[str, Any] | Response"]
+# The org and namespace every answer `run_answer` streams is asked in.
+ORG, NAMESPACE = "acme", "acme-handbook"
 
 
 @dataclass
@@ -118,20 +120,22 @@ def run_answer(
     monkeypatch: pytest.MonkeyPatch,
     question: str,
     *,
-    turns: Sequence[Turn | str],
+    turns: Sequence[Turn | str] = (),
+    agent_model: model.AgentModel | None = None,
     tools_answer: ToolAnswer = _no_results,
     live: bool = False,
     clock: ManualClock | None = None,
     search_results: bool = False,
     **overrides: Any,
 ) -> tuple[runtime.Answer, list[Any]]:
-    """Stream one answer to `question` through the runtime: the model plays `turns`, each
-    tool call is answered by `tools_answer` behind the MCP transport's own bounds, and
-    `overrides` are settings. The spend gate admits every call. With `clock`, the answer's
-    loop runs on it (`idle_time`): a turn's stall and the answer's deadline move that
-    clock alone. With `search_results`, the scripted route sends document reads as search
-    results, as a route of `SEARCH_RESULT_PROVIDERS` does. Returns the answer and the
-    events a client reads, decoded, a failure ending them as the route's error event."""
+    """Stream one answer to `question` through the runtime: the model plays `turns`, or
+    `agent_model` answers its requests, each tool call is answered by `tools_answer`
+    behind the MCP transport's own bounds, and `overrides` are settings. The spend gate
+    admits every call. With `clock`, the answer's loop runs on it (`idle_time`): a turn's
+    stall and the answer's deadline move that clock alone. With `search_results`, the
+    scripted route sends document reads as search results, as a route of
+    `SEARCH_RESULT_PROVIDERS` does. Returns the answer and the events a client reads,
+    decoded, a failure ending them as the route's error event."""
     for name, value in {
         "assistant_enabled": True,
         "assistant_provider": "fake",
@@ -150,14 +154,14 @@ def run_answer(
     async def affordable(*_: Any) -> None:
         return None
 
-    scripted = ScriptedModel(turns)
+    scripted = agent_model or ScriptedModel(turns)
     monkeypatch.setattr(runtime, "_afford", affordable)
     monkeypatch.setattr(model, "model_for", lambda *_: scripted)
     monkeypatch.setattr(tools, "_app", _mcp(tools_answer))
 
     async def answer() -> tuple[runtime.Answer, list[Any]]:
         answered = runtime.Answer()
-        ticket = runtime.Ticket("acme", "acme-handbook", "answer-token", 1, "viewer")
+        ticket = runtime.Ticket(ORG, NAMESPACE, "answer-token", 1, "viewer")
         events: list[Any] = []
         loop = asyncio.get_running_loop()
         with idle_time(loop, clock) if clock else contextlib.nullcontext():
