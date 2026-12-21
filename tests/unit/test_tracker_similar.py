@@ -982,7 +982,8 @@ async def test_an_item_is_embedded_as_a_document_and_free_text_as_a_query(monkey
     monkeypatch.setattr("server.embedding.embedder.get_embedder", lambda: _Emb())
     monkeypatch.setattr(settings, "tracker_embed_body_chars", 100)
     item = {"kind": "issue", "title": "A title", "body": "the body"}
-    by_item = SimpleNamespace(org=ORG, namespace=NS, text="")
+    # The caller's text stays out of the item's document.
+    by_item = SimpleNamespace(org=ORG, namespace=NS, text="after an upgrade")
     vector, dim = await tsim._vector_query(
         _Repo(), by_item, SimpleNamespace(number=7, title="A title"), item
     )
