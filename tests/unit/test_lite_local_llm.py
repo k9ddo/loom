@@ -37,6 +37,8 @@ LITE_PRESET = local_llm_preset.lite_preset()
 MODEL = DEFAULT_MODEL_BY_PROVIDER["local"]
 # The address Lite's server serves on, which the banner asks.
 LITE_URL = "http://127.0.0.1:7781"
+# Windows upper-cases environment names, so a lower-case spelling exists only on POSIX.
+_POSIX_CASE = pytest.mark.skipif(sys.platform == "win32", reason="names keep their case")
 
 
 @pytest.fixture
@@ -647,11 +649,12 @@ def test_a_yaml_settings_file_choosing_the_llm_is_named_and_its_preset_lines_cou
             "LOOM_LLM_PROVIDER and LOOM_LLM_MODEL in Lite's environment win over every "
             "settings file, so the local-LLM preset would not choose the LLM: unset them",
         ),
-        (
+        pytest.param(
             {"loom_llm_provider": "anthropic", "ANTHROPIC_API_KEY": "sk-ant"},
             None,
             "loom_llm_provider in Lite's environment wins over every settings file, so the "
             "local-LLM preset would not choose the LLM: unset it",
+            marks=_POSIX_CASE,
         ),
     ],
     ids=["provider", "model", "empty provider", "both", "lower case"],
@@ -767,6 +770,7 @@ def _served(server: Any) -> tuple[str, str, str]:
     return provider, model, base_url
 
 
+@_POSIX_CASE
 def test_the_server_lite_starts_reads_its_environment_as_lite_finds_it(
     monkeypatch: pytest.MonkeyPatch, data: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -1464,7 +1468,11 @@ def test_a_server_whose_supervisor_is_gone_gets_the_preset_and_a_restart_note(
     [
         ({"LOOM_LLM_REQUEST_TIMEOUT_S": "60"}, "LOOM_LLM_REQUEST_TIMEOUT_S"),
         ({"LOOM_ENTITY_EXTRACT_ENABLED": "true"}, "LOOM_ENTITY_EXTRACT_ENABLED"),
-        ({"loom_local_llm_base_url": "http://127.0.0.1:9/v1"}, "loom_local_llm_base_url"),
+        pytest.param(
+            {"loom_local_llm_base_url": "http://127.0.0.1:9/v1"},
+            "loom_local_llm_base_url",
+            marks=_POSIX_CASE,
+        ),
         ({"LOOM_LLM_PROVIDER": " Local"}, None),
         ({"LOOM_ENTITY_EXTRACT_ENABLED": "False"}, None),
         ({"LOOM_MEMORY_CONFLICT_RESOLVER_ENABLED": "0"}, None),

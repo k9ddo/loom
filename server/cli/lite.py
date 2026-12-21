@@ -632,29 +632,18 @@ def _llm_chosen(settings: Any) -> bool:
 
 
 def _key_only_in_file(settings: Any, env_file: str | None) -> tuple[str, str] | None:
-    """The provider and its key that `env_file`, Lite's settings file, sets while nothing
-    else chooses an LLM (no provider, no model naming one, no key in the environment):
-    the first key set there in the order the server infers a provider from keys, else
-    None. The key counts as the user's choice of its provider, but the server Lite starts
-    does not choose its provider from it: that server loads its settings before its
-    dotenv load copies the file's keys, so it runs the fake LLM, or an LLM saved in Models
-    & keys, until the key is exported or the file sets LOOM_LLM_PROVIDER, which its
-    settings read from the file; its client then finds the key that copy put in its
-    environment."""
+    """The provider and key that `env_file`, Lite's settings file, sets while nothing else
+    chooses an LLM: the first key there in the order the server infers a provider from
+    keys, else None. The server Lite starts does not choose its provider from such a key,
+    as the note from `_llm_kept` says."""
+    from dotenv import dotenv_values
+
     from server.core.llm_provider import KEY_ENV_BY_PROVIDER
 
     if settings.llm_provider_source() != "nothing set":
         return None
-    read = _file_values(env_file)
+    read = dotenv_values(env_file) if env_file and os.path.isfile(env_file) else {}
     return next(((p, key) for p, key in KEY_ENV_BY_PROVIDER.items() if read.get(key)), None)
-
-
-def _file_values(env_file: str | None) -> dict[str, str | None]:
-    """The keys `env_file`, Lite's settings file, sets, as dotenv reads them; empty
-    without one."""
-    from dotenv import dotenv_values
-
-    return dotenv_values(env_file) if env_file and os.path.isfile(env_file) else {}
 
 
 def _local_chosen(settings: Any) -> bool:

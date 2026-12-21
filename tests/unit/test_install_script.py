@@ -2497,12 +2497,20 @@ def test_local_models_ollama_sets_every_model_job_on_it(install) -> None:
     lines = out.stdout.splitlines()
     assert [line for line in lines if line in said] == said, out.stdout
     saved_wins = local_llm_preset.SAVED_WINS.format(file=".env")
+    # Said by install.sh alone, which writes the allowance.
+    allowance_wins = (
+        "An Admin → Settings override of LOOM_MODEL_ENDPOINT_INSECURE_ALLOWED wins over .env "
+        "too: restricted content goes to the model only while that override names "
+        "host.docker.internal"
+    )
     assert saved_wins not in lines
+    assert allowance_wins not in lines
     # A rerun over that .env is told a configuration saved in Models & keys, or an
-    # Admin → Settings override of a preset key, still wins.
+    # Admin → Settings override of a preset key or of the allowance, still wins.
     again = run(LOOM_LOCAL_MODELS="ollama")
     assert again.returncode == 0, again.stderr
-    assert saved_wins in again.stdout.splitlines()
+    said_again = again.stdout.splitlines()
+    assert said_again.index(saved_wins) + 1 == said_again.index(allowance_wins)
 
 
 def test_the_local_preset_changes_no_other_setting(install) -> None:
