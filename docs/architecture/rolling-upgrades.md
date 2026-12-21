@@ -13002,6 +13002,8 @@ in ClickHouse as before.
 590. **An embedder without its key refuses to start** (no migration; `PROVIDER_REFUSED`
 
 591. **An embedder without its key refuses to start** (no migration; `PROVIDER_REFUSED`
+
+592. **An embedder without its key refuses to start** (no migration; `PROVIDER_REFUSED`
      gains a cause): N's server and workers stop at boot when the served embedder's
      provider needs a key the process lacks (`openai` without `OPENAI_API_KEY` and no
      keyless inference gateway, `gemini` without `GEMINI_API_KEY` or `GOOGLE_API_KEY`),
