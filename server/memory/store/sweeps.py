@@ -206,9 +206,10 @@ async def find_embedding_stubs(
     #   merge drops it, and the newest-row check drops the key.
     # - The floor: version >= the oldest due stub row's version. A row below it is never
     #   a holder's newest, so no verdict changes, and the `version` minmax index skips
-    #   its granules. Past _INDEX_SET_MAX_KEYS holder keys the primary index prunes by
-    #   the holders' namespaces alone, and one floor serves them all: a due stub as old
-    #   as their rows makes the read take those namespaces whole, never the vectors.
+    #   the granules whose rows all fall below it. Past _INDEX_SET_MAX_KEYS holder keys
+    #   the primary index prunes by the holders' namespaces alone, and one floor serves
+    #   them all: a due stub as old as their rows makes the read take those namespaces
+    #   whole, never the vectors.
     # The second is the FINAL read of those keys, pruned by the primary index.
     holding = f"""
             FROM loom.memory_embeddings
