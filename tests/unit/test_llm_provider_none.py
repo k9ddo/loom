@@ -1327,5 +1327,5 @@ async def test_the_tracker_and_bisect_model_steps_keep_their_deterministic_answe
     src = SimpleNamespace(embed_items_by_number=no_text)
     assert await dupcheck._rerank_call(SimpleNamespace(title="t", body="b"), [{"k": 1}]) is None
     assert await dupcheck_answer.judge_uncertain(src, draft, run, related, object()) is related
-    ranked, info = await bisect_fusion.rerank_stage(pool, text="crash", force=True)
+    ranked, info = await bisect_fusion.rerank_stage(pool, text="crash", force=True, carried=())
     assert ranked is pool and info == {}
