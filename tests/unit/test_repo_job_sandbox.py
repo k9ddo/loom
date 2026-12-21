@@ -1223,27 +1223,36 @@ def test_a_job_names_a_local_remote_by_its_absolute_path(
 @pytest.mark.parametrize(
     ("remote", "mounted"),
     [
-        ("/work/src/team/widgets", "/work/src"),
-        ("file:///work/src/team/widgets", "/work/src"),
-        ("/work/src", "/work/src"),
-        ("/work/src/deep/widgets.git", "/work/src/deep"),  # the longest listed directory
+        ("{work}/src/team/widgets", "{work}/src"),
+        ("file://{work}/src/team/widgets", "{work}/src"),
+        ("{work}/src", "{work}/src"),
+        ("{work}/src/deep/widgets.git", "{work}/src/deep"),  # the longest listed directory
         # under no listed directory: the path itself
-        ("/work/src-old/widgets", "/work/src-old/widgets"),
+        ("{work}/src-old/widgets", "{work}/src-old/widgets"),
         ("/srv/mirrors/widgets.git", "/srv/mirrors/widgets.git"),
         ("file:///srv/mirrors/widgets.git", "/srv/mirrors/widgets.git"),
+        # under a listed directory that is not there, which no job mounts: the path itself
+        ("{work}/gone/widgets", "{work}/gone/widgets"),
     ],
 )
 def test_a_job_mounts_the_listed_directory_that_holds_a_local_remote(
-    monkeypatch: pytest.MonkeyPatch, remote: str, mounted: str
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, remote: str, mounted: str
 ) -> None:
     """Fails when a job reading a path under a directory LOOM_CODE_LOCAL_ROOTS lists
     mounts the path itself: a link put at the path after it was admitted would then be
     mounted through, out of the listed directory. It mounts the listed directory, the
     longest that holds the path, and nothing else of the host; a path under no listed
-    directory is mounted itself, and no remote job has the network."""
+    directory, or under one no job mounts, is mounted itself, and no remote job has
+    the network."""
     from server.settings import settings
 
-    monkeypatch.setattr(settings, "code_local_roots", "/work/src,/work/src/deep")
+    base = Path(os.path.realpath(tmp_path))
+    work = base / "work"
+    (work / "src" / "deep").mkdir(parents=True)
+    (base / "home").mkdir()
+    monkeypatch.setenv("HOME", str(base / "home"))
+    remote, mounted = remote.format(work=work), mounted.format(work=work)
+    monkeypatch.setattr(settings, "code_local_roots", f"{work}/src,{work}/src/deep,{work}/gone")
     assert gitrepo.remote_access(remote) == {"readonly": [Path(mounted)]}
     monkeypatch.setattr(settings, "code_local_roots", "")
     assert gitrepo.remote_access(remote) == {"readonly": [Path(remote.removeprefix("file://"))]}

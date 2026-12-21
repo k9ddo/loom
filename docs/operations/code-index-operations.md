@@ -2155,26 +2155,41 @@ does not, the ingest pass skips the entry and names the reason on the pass note,
 not clone it, and no compiler tier runs. The mirror and the index it has stay readable.
 The reasons, in the order they are asked:
 
-| Reason                                                                                                          | What changed                                                                                                  | To resume                                                          |
-| --------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------ |
-| `repository added by path, no clone or fetch without the sandbox`                                               | this host cannot run the repository-job sandbox; `LOOM_CODE_SELF_SERVICE_GIT_UNSANDBOXED` does not lift it    | make the sandbox available (`loom doctor` says why it is not)      |
-| `repository added by path, no clone or fetch unless the server is single-user and only this machine reaches it` | sign-in is on, or the bind, listen or public address or a trusted proxy lets another machine reach the server | add the repository by its remote, or return the server to one user |
-| `repository added by path, no clone or fetch: its path is not under a directory LOOM_CODE_LOCAL_ROOTS lists`    | the directory was taken off `LOOM_CODE_LOCAL_ROOTS`, or the process runs without the setting                  | list the directory again and restart, or remove the entry          |
+| Reason                                                                                                                                    | What changed                                                                                                                                                                                                                                          | To resume                                                          |
+| ----------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------ |
+| `repository added by path, no clone or fetch without the sandbox`                                                                         | this host cannot run the repository-job sandbox; `LOOM_CODE_SELF_SERVICE_GIT_UNSANDBOXED` does not lift it                                                                                                                                            | make the sandbox available (`loom doctor` says why it is not)      |
+| `repository added by path, no clone or fetch unless the server is single-user and only this machine reaches it`                           | sign-in is on, or the bind, listen or public address or a trusted proxy lets another machine reach the server                                                                                                                                         | add the repository by its remote, or return the server to one user |
+| `repository added by path, no clone or fetch: its path is not under a directory LOOM_CODE_LOCAL_ROOTS lists that a repository job mounts` | the directory was taken off `LOOM_CODE_LOCAL_ROOTS`, the process runs without the setting, or the listed directory is one no job mounts: the home of the account the process runs as or a directory above it, a system path, or one that is not there | list a directory a job mounts and restart, or remove the entry     |
 
 `loom code init`, when it would clone the mirror, and `loom code reconcile` and
 `loom code backfill`, when they would fetch, exit with `<org>/<namespace>: <reason>`.
 A `loom code` process reads the same settings and launch environment as the server, so
 it answers as the server does. `loom code reconcile --no-fetch`, a backfill pinned with
 `--commit` or run with `--no-fetch`, and the commands that read only the mirror
-(`loom code repack`) run. `code.repo.add_branch` on the entry answers `REMOTE_REFUSED`
-with the reason, and also when its caller is not the one user.
+(`loom code repack`) run. `loom code scip-full` on the entry prints
+`skip <namespace>: <reason>` and exits 0, and its span carries
+`loom.cli.skipped: path_entry`. `code.repo.add_branch` on the entry answers
+`REMOTE_REFUSED` with the reason, and where the rule holds and its caller is not the one
+user, with
+`repository added by path, a branch of it is added only by a call without a token over HTTP from this machine`.
 
-A local remote of any entry that sits under a listed directory is read with that
-directory mounted, not the path, so an operator entry whose remote is a link under a
-listed directory to a repository outside it is not read: write such an entry's remote as
-the repository's own path. Every read of a local remote, an operator entry's included,
-sets `GIT_NO_LAZY_FETCH=1`, which asks git to fetch no object the repository at the path
-lacks: a partial clone there is read as it stands.
+A local remote of any entry that sits under a listed directory a job mounts is read
+with that directory mounted, not the path, so an operator entry whose remote is a link
+under a listed directory to a repository outside it is not read: write such an entry's
+remote as the repository's own path. Under a listed directory no job mounts (the
+server's home or a directory above it, a system path, one that is not there) an
+operator entry is read with its own path mounted, as an entry under no listed
+directory is, and an entry added by path is not read. Keep a listed directory, and
+each directory above it, writable only by the account that runs the server: a job
+that mounts the listed directory still follows a link under it to what every job
+mounts, the host's system paths, the server's Python and the toolchains on its `PATH`.
+
+Every read of a local remote, an operator entry's included, sets
+`GIT_NO_LAZY_FETCH=1`, which asks git to fetch no object the repository at the path
+lacks. Loom does not check that the host's git knows the variable: keep the host's git
+at a release whose `upload-pack` fetches no missing object from a promisor remote, and
+list only directories whose checkouts the account that runs the server would run git
+in itself ([why](../architecture/security.md#a-path-the-one-user-names)).
 
 ### Git through a forward proxy
 

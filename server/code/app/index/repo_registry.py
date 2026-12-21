@@ -27,7 +27,7 @@ import time
 from collections.abc import Mapping, Sequence
 from typing import Any
 
-from server.code.domain.index.remote import parse_remote, repo_key
+from server.code.domain.index.remote import is_path_repo, parse_remote, repo_key
 from server.code.domain.index.repos import (
     WHOLE_TREE,
     RepoConfig,
@@ -649,15 +649,20 @@ def parse_ls_remote(text: str) -> dict[str, Any]:
 
 def _path_unread(repo: str, remote: str, returncode: int, said: str) -> ValueError:
     """A failed read of the repository at a path on this host. git's words name the path,
-    which the operator configured and the caller did not name, so they go to the server
-    log, the operator's, and the sentence says whom to ask. No token and no proxy
-    password reaches the read of a path, so the words hold neither."""
+    so they go to the server log. A path of an operator's entry is one the caller did
+    not name: the sentence says whom to ask. An entry named as one added by path
+    (`is_path_repo`) is read for the one user of a single-user server, who named the
+    path and reads that log: its sentence sends the reader to no one. No token and no
+    proxy password reaches the read of a path, so the words hold neither."""
     logger.warning(
         "git ls-remote of %s at %s exited %s: %s", repo, remote, returncode, said.strip()[-600:]
     )
-    return ValueError(
+    unread = (
         f"could not read the repository {quoted_name(repo)} at its path (the server log "
-        "has git's reason); ask the operator who configured it"
+        "has git's reason)"
+    )
+    return ValueError(
+        unread if is_path_repo(repo) else f"{unread}; ask the operator who configured it"
     )
 
 
@@ -674,9 +679,10 @@ async def _ls_remote(
     stdout, or ValueError with a sentence a person can act on. Authenticates through the
     environment (the token never reaches argv); the child never outlives the call.
     `proxy_identity` names the repository to an operator's git proxy: no row holds it yet.
-    A remote that is a path on this host (an operator entry's, or the copy of it a
-    branch's row holds) is named as the clone and the fetch name it (`job_remote`,
-    `upload_pack_args`), so the three read one repository."""
+    A remote that is a path on this host (an operator entry's, the copy of it a
+    branch's row holds, or the resolved path of an entry added by path) is named as the
+    clone and the fetch name it (`job_remote`, `upload_pack_args`), so the three read
+    one repository."""
     from server.code.app.index.git_proxy import GitProxyRefused, refused_by_proxy
     from server.code.app.index.gitrepo import (
         auth_env,
@@ -691,9 +697,9 @@ async def _ls_remote(
     local = is_local_remote(remote)
     # A path has no provider to name. Any other remote is parsed here for the provider
     # the sentences below name. `code.repo.add_branch` asked this parse of the same text
-    # before it called. `code.repo.add` and `code.repo.remote_branches` pass the URL
-    # their own parse built, which this one refuses where the host is a bracketed IPv6
-    # address: the built URL has no brackets.
+    # before it called. `code.repo.add` and `code.repo.remote_branches` pass the path
+    # they admitted, or the URL their own parse built, which this one refuses where the
+    # host is a bracketed IPv6 address: the built URL has no brackets.
     provider = "git" if local else parse_remote(remote).provider
     try:
         done = await run_job(

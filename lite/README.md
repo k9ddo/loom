@@ -183,10 +183,11 @@ With Lite running, add the repository by its absolute path. `org` is `dev` unles
 `LOOM_SELF_SIGNUP_ORG` names another.
 
 ```bash
-uvx --python 3.13 --from clickhouse-loom-lite loom call code.repo.add org=dev repo=/home/me/src/widgets
+uvx --python 3.13 --from clickhouse-loom-lite loom call --server http://127.0.0.1:7777 code.repo.add org=dev repo=/home/me/src/widgets
 ```
 
-Your home directory itself cannot be listed; a directory below it, such as `~/src`,
+`--server` is Lite's address: write the port `--port` named, if it named one. Your
+home directory itself cannot be listed; a directory below it, such as `~/src`,
 can. Loom reads what the branch has committed, in the repository sandbox (bubblewrap on
 Linux, built in on macOS), and indexes it under the namespace the answer names.
 [A checkout on a single-user server](https://github.com/ClickHouse/loom/blob/main/docs/features/code-index/repositories.md#a-checkout-on-a-single-user-server)

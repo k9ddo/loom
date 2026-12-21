@@ -446,9 +446,17 @@ async def test_a_path_remote_is_read_as_its_clone_and_fetch_read_it(
     assert "ghp_unused" not in " ".join([*argv, *env.values()])  # no token reads a path
 
 
+def _a_directory_to_list(tmp_path: Path) -> Path:
+    """A directory that is there, with its links resolved, as the setting holds a
+    listed one."""
+    src = Path(os.path.realpath(tmp_path)) / "work" / "src"
+    src.mkdir(parents=True)
+    return src
+
+
 @pytest.mark.asyncio
 async def test_a_path_under_a_listed_directory_is_read_with_that_directory_mounted(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     """A repository the one user of a single-user server added by path sits under a
     directory LOOM_CODE_LOCAL_ROOTS lists. Fails when a read of it, the branch listing
@@ -457,9 +465,10 @@ async def test_a_path_under_a_listed_directory_is_read_with_that_directory_mount
     when a path under no listed directory is mounted any other way than itself."""
     from server.code.app.index import sandbox
 
-    monkeypatch.setattr(settings, "code_local_roots", "/work/src")
+    src = _a_directory_to_list(tmp_path)
+    monkeypatch.setattr(settings, "code_local_roots", str(src))
     started = _jobs(monkeypatch, sandbox.JobResult(0, LS_REMOTE.encode(), b""))
-    name, path, elsewhere = "local/0123456789/widgets", "/work/src/team/widgets", "/srv/widgets.git"
+    name, path, elsewhere = "local/0123456789/widgets", f"{src}/team/widgets", "/srv/widgets.git"
     listed = await reg.remote_branches(name, "", git_remote=path)
     assert listed["default_branch"] == "master"
     await reg.remote_has_branch(name, "master", "", git_remote=path)
@@ -476,7 +485,7 @@ async def test_a_path_under_a_listed_directory_is_read_with_that_directory_mount
         assert _git_config(env)["protocol.allow"] == "never"
         mounted.append(options.pop("readonly"))
         assert options == {"timeout_s": 25.0, "keep_stdout": True}  # no network
-    assert mounted == [[Path("/work/src")], [Path("/work/src")], [Path(elsewhere)]]
+    assert mounted == [[src], [src], [Path(elsewhere)]]
 
 
 @pytest.mark.asyncio
@@ -542,7 +551,9 @@ async def test_a_path_remote_that_cannot_be_read_is_not_blamed_on_a_token(
     """git's words for a path with no repository are its words for a private remote. For
     a path the sentence names the entry and says whom to ask; it holds no path (the
     operator's, which the caller did not name) and no advice about a token. git's words,
-    which name the path, are in the server log, where the operator reads them."""
+    which name the path, are in the server log, where the operator reads them. The
+    sentence for an entry named as one added by path says no one to ask: its reader
+    named the path."""
     from server.code.app.index import sandbox
 
     def _logged() -> list[str]:
@@ -576,6 +587,15 @@ async def test_a_path_remote_that_cannot_be_read_is_not_blamed_on_a_token(
     assert _logged() == [
         f"git ls-remote of acme/widgets at {path} exited 1: fatal: unable to read tree"
     ]
+    # an entry added by path is read for the one who named the path: the sentence sends
+    # its reader to no one, and git's words go to the log all the same
+    name = "local/0123456789/widgets"
+    with pytest.raises(ValueError) as added:
+        await reg.remote_has_branch(name, "main", "", git_remote=path)
+    assert str(added.value) == (
+        f"could not read the repository {name!r} at its path (the server log has git's reason)"
+    )
+    assert _logged() == [f"git ls-remote of {name} at {path} exited 1: fatal: unable to read tree"]
     # the log keeps the end of what git printed, where its `fatal:` line is
     printed = "warning: " + "x" * 700 + "\nfatal: unable to read tree\n"
     _jobs(monkeypatch, sandbox.JobResult(1, b"", printed.encode()))

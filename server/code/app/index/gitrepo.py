@@ -200,7 +200,8 @@ def listed_root(path: str) -> str:
     none; the longest when several hold it. A comparison of text, after `..` and
     repeated `/` are folded: nothing is read from the disk, so a caller on the event
     loop may ask. A link in `path` is not followed: `local_paths.admit` resolves the
-    path before it asks, and what a job mounts for it is the directory this answers."""
+    path before it asks. What a job mounts for the path is this directory where a job
+    mounts it at all (`mounted_root`)."""
     path = os.path.normpath(path)
     holding = [
         root
@@ -210,16 +211,30 @@ def listed_root(path: str) -> str:
     return max(holding, key=len, default="")
 
 
+def mounted_root(path: str) -> str:
+    """The listed directory (`listed_root`) a job mounts to read `path`, '' where none
+    holds it or where no job mounts the one that does: the server's home or a directory
+    above it, a system path, a directory that is not there (`sandbox.mount_refusal`).
+    That directory and the server's home are resolved and looked at; `path` is compared
+    as text and never read."""
+    from server.code.app.index.sandbox import mount_refusal
+
+    root = listed_root(path)
+    return root if root and not mount_refusal(Path(root)) else ""
+
+
 def remote_access(remote: str, proxy_identity: str = "") -> RemoteAccess:
     """`sandbox.run_job` arguments for a git job talking to `remote`. A path on this
-    host is mounted read-only: the directory LOOM_CODE_LOCAL_ROOTS lists that holds it
-    (`listed_root`), so a link that leaves that directory names nothing inside the job,
-    and the path itself under no listed directory. Any other remote is reached through
+    host is mounted read-only: the listed directory that holds it where a job mounts
+    that directory (`mounted_root`), so a link that leaves it leads, inside the job,
+    only to what every job mounts, and the path itself otherwise, under no listed
+    directory or under one no job mounts. An entry added by path is not read in the second case
+    (`local_paths.path_entry_skip`). Any other remote is reached through
     the egress proxy, or, with LOOM_CODE_GIT_PROXY_URL, through that proxy as
     `proxy_identity` (the entry's `git_proxy_identity`; '' is the deployment's default)."""
     if is_local_remote(remote):
         path = job_remote(remote).removeprefix("file://")
-        return {"readonly": [Path(listed_root(path) or path)]}
+        return {"readonly": [Path(mounted_root(path) or path)]}
     return {
         "network": True,
         "allow_remote_port": remote_port(remote),

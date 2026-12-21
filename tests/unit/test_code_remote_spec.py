@@ -515,23 +515,41 @@ _SERVER_PATHS = [
     ("FILE:///srv/a", "/srv/a"),
     ("file:///srv/a%20b", "/srv/a b"),
     ("file:///srv/a@[x]/b", "/srv/a@[x]/b"),
-    ("file:///%2e%2e/etc", "/../etc"),
+    ("/srv/..a/.b/c..", "/srv/..a/.b/c.."),  # a dot in a name is no dot segment
+    ("/srv/a/.git", "/srv/a/.git"),
 ]
 _NOT_A_SERVER_PATH = (
-    "a path on the server is written as an absolute path, or as file:// and an absolute path"
+    "a path on the server is written as an absolute path, or as file:/// followed by one"
+)
+_NOT_A_FILE_URL = (
+    "a file URL names a path on the server as file:///<absolute path>: no host (localhost "
+    "included), no query, no fragment, and escapes that decode as UTF-8"
 )
 _NO_CONTROL_CHARACTER = "a path on the server holds no control character"
+_NO_DOT_SEGMENT = "a path on the server holds no `.` or `..` segment"
 # What is written as a path on the machine and names none on the server.
 _WRITTEN_AS_NO_SERVER_PATH = [
-    ("file://localhost/srv/a", _NOT_A_SERVER_PATH),  # every authority, this one included
-    ("file://git.example/srv/a", _NOT_A_SERVER_PATH),
-    ("file://%2Fsrv/a", _NOT_A_SERVER_PATH),  # an authority that decodes to a path
-    ("file://[x/a]/b", _NOT_A_SERVER_PATH),
-    ("file://user@/srv/a", _NOT_A_SERVER_PATH),
-    ("file:///srv/a?ref=main", _NOT_A_SERVER_PATH),
-    ("file:///srv/a#main", _NOT_A_SERVER_PATH),
-    ("file:///srv/%ff", _NOT_A_SERVER_PATH),  # a byte that is not UTF-8
-    ("file://", _NOT_A_SERVER_PATH),
+    ("file://localhost/srv/a", _NOT_A_FILE_URL),  # every authority, this one included
+    ("file://git.example/srv/a", _NOT_A_FILE_URL),
+    ("file://%2Fsrv/a", _NOT_A_FILE_URL),  # an authority that decodes to a path
+    ("file://[x/a]/b", _NOT_A_FILE_URL),
+    ("file://user@/srv/a", _NOT_A_FILE_URL),
+    ("file:///srv/a?ref=main", _NOT_A_FILE_URL),
+    ("file:///srv/a#main", _NOT_A_FILE_URL),
+    ("file:///srv/%ff", _NOT_A_FILE_URL),  # a byte that is not UTF-8
+    ("file://", _NOT_A_FILE_URL),
+    # A `..` is applied after the links before it are resolved: where such a path ends
+    # would say whether a link stands outside the listed directories.
+    ("/srv/a/../b", _NO_DOT_SEGMENT),
+    ("/srv/a/./b", _NO_DOT_SEGMENT),
+    ("/srv/a/..", _NO_DOT_SEGMENT),
+    ("/srv/a/.", _NO_DOT_SEGMENT),
+    ("/../etc", _NO_DOT_SEGMENT),
+    ("file:///srv/a/../b", _NO_DOT_SEGMENT),
+    ("file:///srv/a/./b", _NO_DOT_SEGMENT),
+    ("file:///srv/a/..", _NO_DOT_SEGMENT),
+    ("file:///%2e%2e/etc", _NO_DOT_SEGMENT),
+    ("file:///srv/a/%2E/b", _NO_DOT_SEGMENT),
     ("~/src/a", _NOT_A_SERVER_PATH),
     ("./a", _NOT_A_SERVER_PATH),
     ("../a", _NOT_A_SERVER_PATH),
@@ -569,10 +587,11 @@ def test_a_path_on_the_server_is_an_absolute_path_or_a_file_url_with_no_authorit
 def test_what_names_no_path_on_the_server_is_refused_with_its_sentence(
     value: str, why: str
 ) -> None:
-    """Fails when a `file` URL with an authority (`localhost` included), a query or a
-    fragment, a relative path, a path with a drive letter or after a remote-helper
-    prefix, a path with a control character or a value over the reference length names
-    a path on the server, or is refused with another sentence."""
+    """Fails when a `file` URL with an authority (`localhost` included), a query, a
+    fragment or an escape that is not UTF-8, a path with a `.` or `..` segment, written
+    or percent-encoded, a relative path, a path with a drive letter or after a
+    remote-helper prefix, a path with a control character or a value over the reference
+    length names a path on the server, or is refused with another sentence."""
     with pytest.raises(ValueError, match=re.escape(why)):
         server_path(value)
 
@@ -641,7 +660,7 @@ def test_the_id_of_an_entry_added_by_path_depends_on_its_name_alone() -> None:
 def test_an_operator_entry_over_a_path_keeps_the_id_of_its_name() -> None:
     """Fails when the id of an entry the operator configured over a path, which is named
     as the operator wrote it, depends on the path: two such entries of one name have one
-    id, as before a path could be added."""
+    id, the id of the name."""
     over_a = entry_tag("/work/team/src/a", "acme/widgets")
     assert over_a == entry_tag("/work/team/src/b", "acme/widgets") == "repo:f60ecdb16e"
     assert not is_path_repo("acme/widgets")
@@ -667,6 +686,62 @@ def test_no_other_name_is_one_of_an_entry_added_by_path(repo: str) -> None:
     added by path: the rule that stops a clone or fetch of such an entry would then
     stop an entry the operator configured or one added by its remote."""
     assert not is_path_repo(repo)
+
+
+_READS_AS_PATH_ENTRY = (
+    "repository remote must not read as local/<10 hex>/<name>, the name of a repository "
+    "added by path"
+)
+
+
+@pytest.mark.parametrize(
+    "remote",
+    [
+        "https://local/c2a379371d/a",
+        "https://local/c2a379371d/a.git",
+        "git@local:c2a379371d/a",
+        "ssh://git@local/c2a379371d/a.git",
+        "https://LOCAL/c2a379371d/A",  # the key folds the letter case
+        "https://local/c2a379371d/%61",  # and a percent-escape
+        "https://local:8443/c2a379371d/a",  # the name and the id drop the port
+        "https://local./c2a379371d/a",  # the key drops the dot after the host
+        "https://local/c2a379371d/a/deeper",  # the id is hashed over three parts
+        "https://github.com/local/c2a379371d/a",  # a name on the public host has no host
+    ],
+)
+def test_no_remote_reads_as_an_entry_added_by_path(remote: str) -> None:
+    """Fails when `parse_remote` takes a remote whose name, key or id is the one of the
+    entry added by the path `/work/team/src/a`: that entry and one over the remote
+    would share a name, a mirror (named from the key) or an id, and the name would no
+    longer tell a repository added by path from one added by its remote."""
+    path_name = path_repo_name("/work/team/src/a")
+    assert path_name == "local/c2a379371d/a" and is_path_repo(path_name)
+    with pytest.raises(ValueError) as refused:
+        parse_remote(remote)
+    assert str(refused.value) == _READS_AS_PATH_ENTRY
+    assert not isinstance(refused.value, CredentialInUrl)
+    assert not repo_registry.valid_repo(remote)
+
+
+@pytest.mark.parametrize(
+    "remote",
+    [
+        "https://local/c2a379371/a",  # nine hex
+        "https://local/c2a379371dd/a",  # eleven
+        "https://local/c2a379371g/a",  # no hex
+        "https://locals/c2a379371d/a",
+        "https://local.example/c2a379371d/a",
+        "https://git.example/local/c2a379371d/a",
+        "https://local/widgets",
+    ],
+)
+def test_a_remote_that_only_looks_like_one_is_taken(remote: str) -> None:
+    """Fails when the refusal of a remote that reads as an entry added by path reaches
+    a remote that does not: another count of hex digits, another host, a name with a
+    host before `local`."""
+    spec = parse_remote(remote)
+    assert not is_path_repo(spec.repo)
+    assert not is_path_repo(repo_key(spec.repo, spec.url))
 
 
 @pytest.mark.parametrize(

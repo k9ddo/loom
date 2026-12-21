@@ -1096,8 +1096,7 @@ async def test_a_path_swapped_for_a_link_out_of_its_listed_directory_is_not_read
     with pytest.raises(ValueError) as unread:
         await repo_registry.remote_has_branch(cfg.repo, "main", "", git_remote=cfg.git_remote)
     assert str(unread.value) == (
-        f"could not read the repository {cfg.repo!r} at its path (the server log has git's "
-        "reason); ask the operator who configured it"
+        f"could not read the repository {cfg.repo!r} at its path (the server log has git's reason)"
     )
     with pytest.raises(ValueError):
         await repo_registry.remote_branches(cfg.repo, "", git_remote=cfg.git_remote)

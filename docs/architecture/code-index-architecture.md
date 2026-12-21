@@ -172,24 +172,35 @@ directory `LOOM_CODE_LOCAL_ROOTS` lists
 [why and what bounds it](security.md#a-path-the-one-user-names)). The pieces:
 
 - `remote.server_path` reads the value: an absolute path, or a `file` URL with an empty
-  authority, percent-decoded once. The path, never the URL, is what Loom then resolves,
-  stores, mounts and gives git, so the value is read in one place.
-- `local_paths.admit` resolves the path's links and checks it on the disk, in a thread.
-  It answers the entry's name and the resolved path, which is the registry row's
-  `git_remote`.
+  authority, percent-decoded once, with no `.` or `..` segment. The path, never the
+  URL, is what Loom then resolves, stores, mounts and gives git, so the value is read
+  in one place.
+- `local_paths.admit` resolves the path's links and checks it on the disk, in a thread:
+  under a listed directory that a job mounts, links that end, outside Loom's data, a
+  directory with a repository of its own. It answers the entry's name and the resolved
+  path, which is the registry row's `git_remote`.
 - `remote.path_repo_name` names the entry `local/<10 hex>/<slug>`: the hex is the start
   of the SHA-256 of the resolved path, so each path is one repository whatever folders
   it shares with another, and the entry's id (`entry_tag`) follows from the name alone.
-  `parse_remote` takes no such name, so no caller sends one as a remote. An entry is one
-  added by path (`local_paths.is_path_entry`) when it is a registry entry, its remote is
-  a path and its name has that form; a branch added to an operator entry over a path
-  keeps that entry's name and is not one.
+  `parse_remote` refuses a network remote whose name, registry key or id text has that
+  form, such as `https://local/<10 hex>/<slug>` and `git@local:<10 hex>/<slug>`, so no
+  remote a caller adds shares the name, the mirror or the id of a path's entry: the
+  refusal reaches `code.repo.add`, `code.repo.remote_branches` and the check
+  `code.repo.add_branch` makes of an operator entry's remote. An entry is one added by
+  path (`local_paths.is_path_entry`) when it is a registry entry, its remote is a path
+  and its name has that form; a branch added to an operator entry over a path keeps
+  that entry's name, which the operator wrote, and is not one. `code.repo.add` reads
+  whether a repository was named by its path from the route its value took
+  (`repo_admin._named_remote`), not from the name.
 - `gitrepo.remote_access` mounts, for a remote that is a path, the listed directory that
-  holds it (`gitrepo.listed_root`, a comparison of text), or the path itself under no
-  listed directory. `gitrepo.auth_env` sets `GIT_NO_LAZY_FETCH=1` for such a remote.
+  holds it where a job mounts that directory (`gitrepo.mounted_root`: `listed_root`, a
+  comparison of text, then `sandbox.mount_refusal` of the directory), and the path
+  itself under no listed directory or under one no job mounts. `gitrepo.auth_env` sets
+  `GIT_NO_LAZY_FETCH=1` for such a remote.
 - `local_paths.path_entry_skip` is the rule every later clone and fetch asks: the
-  sandbox, a single-user server only this machine reaches, a listed directory. It reads
-  the settings and the launch environment and no file. `compiler_tier.unsandboxed_skip`
+  sandbox, a single-user server only this machine reaches, a listed directory that a
+  job mounts. It reads the settings, the launch environment, the listed directory and
+  the server's home, and never the entry's path. `compiler_tier.unsandboxed_skip`
   asks it first, which covers the ingest pass, a host's mirror round, a history read's
   clone and fetch, and the compiler tiers; `code.repo.add_branch` and the `loom code`
   commands that clone or fetch ask it themselves.

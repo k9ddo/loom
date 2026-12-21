@@ -58,7 +58,6 @@ from server.code.domain.index import repo_documents as docs
 from server.code.domain.index import repos as code_repos
 from server.code.domain.index.remote import (
     CredentialInUrl,
-    is_path_repo,
     parse_remote,
     repo_key,
     require_local_file_url,
@@ -173,17 +172,32 @@ _LIST_A_DIRECTORY = (
 )
 
 
-async def _named_remote(repo: str, access_token: str, proxy_identity: str) -> tuple[str, str, str]:
-    """(name, remote, provider) of the repository a caller of `code.repo.add` or
-    `code.repo.remote_branches` named, `BAD_REPO` for one neither op takes.
+def _a_server_path(repo: str) -> bool:
+    """Whether `repo` is written as a path `code.repo.add` takes once a directory is
+    listed (`server_path`). Nothing is read from the disk."""
+    try:
+        server_path(repo)
+    except ValueError:
+        return False
+    return True
+
+
+async def _named_remote(
+    repo: str, access_token: str, proxy_identity: str
+) -> tuple[str, str, str, bool]:
+    """(name, remote, provider, whether it was named by its path) of the repository a
+    caller of `code.repo.add` or `code.repo.remote_branches` named, `BAD_REPO` for one
+    neither op takes.
 
     A path on the server is taken from one caller alone: the one user of a single-user
     server that only this machine reaches (`single_user_person`), and only while
     LOOM_CODE_LOCAL_ROOTS lists a directory. Any process that reaches the HTTP port over
     loopback decides as that user, so the list is what bounds the paths it can name.
-    Every other caller's value is parsed as a remote, which refuses a path in the words
-    it always had, before anything is read from the disk: the answer tells no one
-    whether a path exists, or that this server takes paths.
+    Every other caller's value is parsed as a remote, which refuses every path in one
+    sentence before anything is read from the disk: the answer tells no one whether a
+    path exists, or that this server takes paths. With no directory listed the one user
+    reads, beside that sentence, what to set, for a value written as a path the op would
+    then take.
 
     A path then holds no credential and reaches no proxy, needs the sandbox whatever
     LOOM_CODE_SELF_SERVICE_GIT_UNSANDBOXED says (a plain process would read any path,
@@ -197,9 +211,9 @@ async def _named_remote(repo: str, access_token: str, proxy_identity: str) -> tu
     the_user = bool(single_user_person()) and written_as_path(repo)
     if not (the_user and settings.code_local_root_dirs()):
         try:
-            return reg.normalize_remote(repo)
+            return (*reg.normalize_remote(repo), False)
         except ValueError as e:
-            hint = _LIST_A_DIRECTORY if the_user else ""
+            hint = _LIST_A_DIRECTORY if the_user and _a_server_path(repo) else ""
             raise ValidationError(f"{e}{hint}", code="BAD_REPO") from None
     try:
         path = server_path(repo)
@@ -219,17 +233,19 @@ async def _named_remote(repo: str, access_token: str, proxy_identity: str) -> tu
         # `server_path`'s or `admit`'s sentence: Loom's words, and of the disk only what
         # the one user asked about.
         raise ValidationError(str(e), code="BAD_REPO") from None
-    return name, resolved, "git"
+    return name, resolved, "git", True
 
 
 async def _require_path_entry_read(src: Any) -> None:
     """Before any read of an entry added by path: a branch of it is read at the path a
     caller named, so it asks what the add asked. The entry's own rule
     (`local_paths.path_entry_skip`: the sandbox, a single-user server only this machine
-    reaches, a listed directory), asked off the event loop since it can probe the
-    sandbox, and the one user as its caller. `REMOTE_REFUSED` otherwise, in a fixed
-    sentence that holds no path: with sign-in on the caller is an admin of the
-    namespace, who is not the one who named the path. Any other entry passes."""
+    reaches, a listed directory a job mounts), asked off the event loop since it can
+    probe the sandbox, and the one user as its caller: where the rule holds and the
+    caller is another (a call with a token, or one from another machine), the reason
+    says so. `REMOTE_REFUSED` otherwise, in a fixed sentence that holds no path: with
+    sign-in on the caller is an admin of the namespace, who is not the one who named the
+    path. Any other entry passes."""
     from server.auth.single_user import single_user_person
     from server.code.app.index import local_paths
 
@@ -237,7 +253,7 @@ async def _require_path_entry_read(src: Any) -> None:
         return
     reason = await asyncio.to_thread(local_paths.path_entry_skip, src)
     if not reason and not single_user_person():
-        reason = local_paths.SINGLE_USER_SKIP
+        reason = local_paths.NOT_THE_USER
     if reason:
         raise ValidationError(
             f"{reason}; add the repository by its remote to index another branch",
@@ -468,7 +484,7 @@ async def handle_code_repo_remote_branches(input: Any) -> Any:
     proxy_identity = str(getattr(input, "git_proxy_identity", "") or "")
     _require_git_proxy_admin(proxy_identity, _NAMES_GIT_PROXY_IDENTITY)
     token = input.access_token
-    repo, git_remote, provider = await _named_remote(input.repo, token, proxy_identity)
+    repo, git_remote, provider, _ = await _named_remote(input.repo, token, proxy_identity)
     _require_reachable(git_remote)
     try:
         remote = await reg.remote_branches(
@@ -627,12 +643,10 @@ async def _require_repo_room(org: str) -> None:
         raise RepoQuotaError(org_quota.limit(org, org_quota.CODE_REPOS))
 
 
-# What a blank `branch` answers when the read names no default, for a remote and for a
-# path (`by_path`): a checkout's HEAD can name a commit and no branch.
-_NO_BRANCH = {
-    False: "the remote did not advertise a default branch",
-    True: "the checkout's HEAD names no branch; pass branch",
-}
+# What a blank `branch` answers when the read names no default: for a remote, and for a
+# repository named by its path, whose HEAD can name a commit and no branch.
+_NO_DEFAULT_BRANCH = "the remote did not advertise a default branch"
+_NO_CHECKED_OUT_BRANCH = "the checkout's HEAD names no branch; pass branch"
 
 
 def _skipped_branches(out: CodeRepoAddOutput) -> bool:
@@ -650,8 +664,7 @@ async def handle_code_repo_add(input: CodeRepoAddInput) -> CodeRepoAddOutput:
     _require_same_org(input.org)
     _require_git_proxy_admin(input.git_proxy_identity, _NAMES_GIT_PROXY_IDENTITY)
     token, proxy_identity = input.access_token, input.git_proxy_identity
-    repo, git_remote, provider = await _named_remote(input.repo, token, proxy_identity)
-    by_path = is_path_repo(repo)  # a name no remote parses to
+    repo, git_remote, provider, by_path = await _named_remote(input.repo, token, proxy_identity)
     _require_reachable(git_remote)
     # Before any remote job: a full org spends none.
     await _require_repo_room(input.org)
@@ -665,7 +678,9 @@ async def handle_code_repo_add(input: CodeRepoAddInput) -> CodeRepoAddOutput:
             raise ValidationError(str(e), code="REMOTE_REFUSED") from None
         branch = str(discovered.get("default_branch") or "")
         if not branch:
-            raise ValidationError(_NO_BRANCH[by_path], code="BAD_BRANCH")
+            raise ValidationError(
+                _NO_CHECKED_OUT_BRANCH if by_path else _NO_DEFAULT_BRANCH, code="BAD_BRANCH"
+            )
     if not reg.valid_branch(branch):
         raise ValidationError(f"{branch!r} is not a branch name git accepts", code="BAD_BRANCH")
     classification = input.classification

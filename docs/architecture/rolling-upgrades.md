@@ -13042,18 +13042,26 @@ in ClickHouse as before.
      added by path (`code.repo.remove`), then unset the setting. N asks that rule of
      a registry entry with a local remote only where its `repo` has that form, which
      no row N-1 wrote has unless an operator entry is named so and a branch was
-     added to it (rule 584): N reads such a branch only where the rule holds. With a
-     directory listed, a job of N that reads the local remote of any entry under it
-     mounts the listed directory and not the path, so an operator entry whose remote
-     is a link under a listed directory to a repository outside it is read by N-1 and
-     not by N; with none listed N mounts what N-1 mounts. N sets
+     added to it (rule 584): N reads such a branch only where the rule holds. N
+     refuses, in `code.repo.add`, `code.repo.remote_branches` and the check
+     `code.repo.add_branch` makes of an operator entry's remote, a network remote
+     that reads as such a name (`https://local/<10 hex>/<name>`,
+     `git@local:<10 hex>/<name>`), which N-1 takes; a row N-1 wrote for one is
+     fetched by N from its stored remote, as N-1 fetches it, and N adds no branch to
+     it. With a directory listed that a repository job mounts, a job of N that reads
+     the local remote of any entry under it mounts the listed directory and not the
+     path, so an operator entry whose remote is a link under a listed directory to a
+     repository outside it is read by N-1 and not by N. Under a listed directory no
+     job mounts (the server's home or a directory above it, a system path, one that
+     is not there) and with none listed N mounts what N-1 mounts, the path itself,
+     for an operator entry, and N does not read an entry added by path. N sets
      `GIT_NO_LAZY_FETCH=1` on every read of a local remote, an operator entry's
      included, and N-1 does not. No fleet gate: a path is admitted only on a server
      one machine reaches. `tests/unit/test_code_local_paths.py`,
-     `tests/unit/test_code_repo_self_service.py` and
-     `tests/unit/test_repo_job_sandbox.py` check N's side, and
-     `tests/unit/test_repo_job_sandbox_hostile.py` the reads inside the sandbox; the
-     mixed-version gate does not check this rule.
+     `tests/unit/test_code_repo_self_service.py`,
+     `tests/unit/test_code_remote_spec.py` and `tests/unit/test_repo_job_sandbox.py`
+     check N's side, and `tests/unit/test_repo_job_sandbox_hostile.py` the reads
+     inside the sandbox; the mixed-version gate does not check this rule.
 
 ## What checks them
 

@@ -5,10 +5,12 @@ On a single-user server that only this machine reaches, the one user names a pat
 LOOM_CODE_LOCAL_ROOTS lists. `admit` says whether a path is one Loom reads and names its
 entry; `path_entry_skip` is the rule every later clone and fetch of that entry asks.
 
-What confines a read is the mount, not these checks: a job that reads a path under a
-listed directory mounts that directory read-only (`gitrepo.remote_access`), so whatever
-the path has become by the time the job starts, the job reads nothing outside the
-listed directory. The checks give the caller the reason before a job is spent.
+What confines a read is the mount, not these checks: a job that reads an entry added by
+path mounts the listed directory that holds it read-only (`gitrepo.remote_access`), so
+whatever the path has become by the time the job starts, the job reads nothing outside
+the listed directory but what every repository job mounts (the host's system paths,
+the server's Python, the toolchains on its PATH). The checks give the caller the reason
+before a job is spent.
 """
 
 from __future__ import annotations
@@ -21,7 +23,7 @@ from typing import Any
 
 from server.auth.single_user import reachable_only_locally
 from server.code.app.index import sandbox
-from server.code.app.index.gitrepo import is_local_remote, listed_root
+from server.code.app.index.gitrepo import is_local_remote, listed_root, mounted_root
 from server.code.domain.index.remote import is_path_repo, path_repo_name, storable_path
 from server.settings import settings
 
@@ -34,17 +36,29 @@ SINGLE_USER_SKIP = (
 )
 ROOT_SKIP = (
     "repository added by path, no clone or fetch: its path is not under a directory "
-    "LOOM_CODE_LOCAL_ROOTS lists"
+    "LOOM_CODE_LOCAL_ROOTS lists that a repository job mounts"
+)
+# The reasons the rule gives, for a caller that tells them from another skip.
+PATH_ENTRY_SKIPS = (SANDBOX_SKIP, SINGLE_USER_SKIP, ROOT_SKIP)
+# What `code.repo.add_branch` answers a caller that is not the one user, on a server
+# where the entry's rule holds.
+NOT_THE_USER = (
+    "repository added by path, a branch of it is added only by a call without a token "
+    "over HTTP from this machine"
 )
 
-# One sentence for every path outside the listed directories, a missing one and one a
-# link leads out of included: the answer does not say what is on the disk there.
+# One sentence for every path that resolves to outside the listed directories, whether
+# it is there or not, one a link leads out of them included: the answer does not say
+# what is on the disk there.
 NOT_LISTED = (
     "the path is not under a directory LOOM_CODE_LOCAL_ROOTS lists, after its symlinks are resolved"
 )
 # The most of a `.git` file that is read: a worktree's holds one short line.
 _GIT_FILE_BYTES = 4096
 _WORKTREES = "/.git/worktrees/"
+# The errors that say a path is not there: a missing name, or a file where one of its
+# directories should be.
+_NOT_THERE = (FileNotFoundError, NotADirectoryError)
 
 
 def admit(path: str) -> tuple[str, str]:
@@ -55,10 +69,11 @@ def admit(path: str) -> tuple[str, str]:
 
     In order: the resolved path is a listed directory or under one (`NOT_LISTED`
     otherwise, with nothing else read); it holds nothing a stored path may not; the
-    listed directory is one a job mounts; the path is outside Loom's data and outside
-    the listed directory's `var/`, which every job hides; it is a directory; it holds a
-    repository of its own (`_git_refusal`). A check the server has no permission to
-    make refuses the path too."""
+    listed directory is one a job mounts; the path's links end (`_link_refusal`); the
+    path is outside Loom's data and outside the listed directory's `var/`, which every
+    job hides; it is a directory; it holds a repository of its own (`_git_refusal`). A
+    check the server has no permission to make refuses the path in a sentence of its
+    own, which shows the path as the caller wrote it and nothing of the error."""
     if not path.startswith("/") or not storable_path(path):
         raise ValueError(NOT_LISTED)
     resolved = os.path.realpath(path)
@@ -73,12 +88,18 @@ def admit(path: str) -> tuple[str, str]:
     try:
         refusal = (
             _root_refusal(root)
+            or _link_refusal(path, resolved)
             or _place_refusal(path, resolved, root)
             or _git_refusal(path, resolved)
         )
+    except PermissionError:
+        refusal = (
+            f"{path} cannot be checked: the server has no permission to look at it or at "
+            "a directory above it"
+        )
     except OSError as e:
-        # A directory the server may not search. The kind alone: the error's text names
-        # a path, which need not be the one the caller sent.
+        # The kind alone: the error's text names a path, which need not be the one the
+        # caller sent.
         refusal = f"{path} cannot be read by the server ({type(e).__name__})"
     if refusal:
         raise ValueError(refusal)
@@ -102,18 +123,41 @@ def _root_refusal(root: str) -> str:
     return ""
 
 
+def _link_refusal(path: str, resolved: str) -> str:
+    """Why `resolved` is not where the links of `path` end, '' when it is. A link that
+    leads back to itself leaves the first resolution standing at a link, which the
+    checks after this one would follow without end. So the path is resolved once more,
+    strictly: refused where that meets such a link or gives another path, '' where a
+    part of it is not there (`_place_refusal` names that)."""
+    try:
+        if os.path.realpath(resolved, strict=True) == resolved:
+            return ""
+    except _NOT_THERE:
+        return ""
+    except OSError as e:
+        if e.errno != errno.ELOOP:
+            raise
+    return (
+        f"{path} cannot be resolved: one of its symlinks leads back to itself, or changed "
+        "while it was read"
+    )
+
+
 def _place_refusal(path: str, resolved: str, root: str) -> str:
     """Why a job that mounts `root` cannot read a directory at `resolved`, '' when it
     can: inside Loom's data, under the `var/` every job hides in a directory it mounts
-    read-only (`sandbox._protected_paths`), not there, or no directory."""
+    read-only (`sandbox._protected_paths`), not there, or no directory. Only an error
+    that says the path is not there gives that sentence: any other is raised."""
     if sandbox.in_data(Path(resolved)):
         return f"{path} is inside Loom's data directory"
     var = root.rstrip("/") + "/var"
     if resolved == var or resolved.startswith(var + "/"):
         return f"{path} is under {var}, which repository jobs cannot read"
-    if not os.path.lexists(resolved):
+    try:
+        mode = os.lstat(resolved).st_mode
+    except _NOT_THERE:
         return f"{path} does not exist"
-    if not os.path.isdir(resolved):
+    if not stat.S_ISDIR(mode):
         return f"{path} is not a directory"
     return ""
 
@@ -124,10 +168,11 @@ def _git_refusal(path: str, resolved: str) -> str:
     `objects` directory). A `.git` that is a file keeps the git directory elsewhere,
     which a job that mounts the listed directory may not see: a linked worktree is told
     its main repository, any other is refused. A `.git` that is a link is not
-    followed."""
+    followed. A name the server may not look at is no missing one: that error is
+    raised."""
     try:
         mode = os.lstat(os.path.join(resolved, ".git")).st_mode
-    except OSError:
+    except _NOT_THERE:
         bare = _is(stat.S_ISREG, resolved, "HEAD") and _is(stat.S_ISDIR, resolved, "objects")
         return "" if bare else f"{path} is not a git repository"
     if stat.S_ISDIR(mode):
@@ -141,10 +186,10 @@ def _git_refusal(path: str, resolved: str) -> str:
 
 def _is(kind: Any, directory: str, name: str) -> bool:
     """Whether `name` in `directory` is of `kind` (a `stat.S_IS*` test), links not
-    followed."""
+    followed. False for a name that is not there."""
     try:
         return bool(kind(os.lstat(os.path.join(directory, name)).st_mode))
-    except OSError:
+    except _NOT_THERE:
         return False
 
 
@@ -161,6 +206,8 @@ def _git_file_refusal(path: str, resolved: str) -> str:
     )
     try:
         fd = os.open(os.path.join(resolved, ".git"), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except PermissionError:
+        raise
     except OSError as e:
         if e.errno == errno.ELOOP:
             return f"{path}/.git is a link, which is not followed; add the repository it points to"
@@ -194,10 +241,14 @@ def path_entry_skip(cfg: Any) -> str:
     """Why no job may clone or fetch `cfg` now, '' when one may and for every entry that
     is not added by path. An entry added by path is read only inside the sandbox, only
     on a single-user server that only this machine reaches, and only while its stored
-    path is under a listed directory: with sign-in turned on, with the server opened to
-    another machine or with the directory taken off the list, its clone and every fetch
-    stop. The path is compared as text (`gitrepo.listed_root`) and no file is read, so a
-    caller on the event loop may ask; the settings and the launch environment decide the
+    path is under a listed directory that a job mounts (`gitrepo.mounted_root`): with
+    sign-in turned on, with the server opened to another machine, with the directory
+    taken off the list or with a listed directory no job mounts above the path, its
+    clone and every fetch stop. Under such a directory a job would mount the path
+    itself, as it does for an operator's entry, and nothing would confine the read once
+    the path is swapped for a link. The entry's path is compared as text and never
+    read; the listed directory and the server's home are resolved, a few stats a caller
+    on the event loop may spend. The settings and the launch environment decide the
     rest, so a `loom code` process answers as the server does."""
     if not is_path_entry(cfg):
         return ""
@@ -206,6 +257,6 @@ def path_entry_skip(cfg: Any) -> str:
     single_user = settings.effective_identity_provider() == "single-user"
     if not (single_user and reachable_only_locally()):
         return SINGLE_USER_SKIP
-    if not listed_root(cfg.git_remote):
+    if not mounted_root(cfg.git_remote):
         return ROOT_SKIP
     return ""

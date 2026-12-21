@@ -67,8 +67,9 @@ a single-user server ([below](#a-checkout-on-a-single-user-server)). The remote 
 answer `git ls-remote`, using the optional access token for HTTPS or the worker's SSH
 setup.
 When branch is blank, Loom follows the remote's symbolic `HEAD`; there is no `master`
-assumption. The namespace is `code-<name>` for the default branch,
-`code-<name>-<branch-slug>` otherwise.
+assumption. The namespace is `code-<name>` for a branch named `main` or `master`,
+whether or not it is the remote's default, and `code-<name>-<branch-slug>` for any other
+branch, the default included.
 
 The worker clones a bare mirror under `LOOM_CODE_REPOS_ROOT` (default
 `var/code_repos/self`): one per org and Git repository, shared by the repository's
@@ -316,7 +317,7 @@ LOOM_CODE_LOCAL_ROOTS=~/src
 ```
 
 ```bash
-loom call code.repo.add org=<org> repo=/home/me/src/widgets
+loom call --server http://127.0.0.1:7777 code.repo.add org=<org> repo=/home/me/src/widgets
 ```
 
 `LOOM_CODE_LOCAL_ROOTS` is a comma-separated list of directories, each absolute or
@@ -324,14 +325,16 @@ starting with `~/`. It is empty by default, which refuses every path, and it is 
 start: the server resolves the links in each entry then, and a change takes a restart.
 `code.repo.add` and `code.repo.remote_branches` take the path from a call without a
 token that arrives over HTTP from this machine, as the CLI, the SDKs and the dashboard
-call. Every other caller gets the refusal of a path it always got, before anything is
-read from the disk, so the answer says nothing of what the disk holds
+call. Every other caller gets the refusal every server gives a path (the repository
+must use HTTPS or SSH), before anything is read from the disk, so the answer says
+nothing of what the disk holds
 ([why](../../architecture/security.md#a-path-the-one-user-names)).
 
 - **What is written as a path.** An absolute path, or `file://` followed by one, whose
-  path is percent-decoded. A `file` URL with a host (`localhost` included), a query or a
-  fragment, a relative path, `~/...`, a path with a control character and a value over
-  1,024 characters are refused with `BAD_REPO`.
+  path is percent-decoded. Refused with `BAD_REPO`: a `file` URL with a host
+  (`localhost` included), a query or a fragment, a relative path, `~/...`, a path with
+  a `.` or `..` segment, a path with a control character and a value over 1,024
+  characters.
 - **Which paths are taken.** Loom resolves the links in the path, and the result must be
   a listed directory or sit under one. It must be a directory that holds a repository
   of its own: a `.git` directory, or a bare repository. On a volume that matches names
@@ -339,17 +342,23 @@ read from the disk, so the answer says nothing of what the disk holds
   the listed directory has.
 - **What the entry is.** Its `repo` is `local/<10 hex>/<name>`: a hash of the resolved
   path, then the last folder's name in lower case without a `.git` suffix (the hash
-  again where that name holds no ASCII letter or digit). Two checkouts of one name
-  under different folders are two repositories. The namespace is `code-<name>`, or
-  `code-<name>-<branch-slug>` for another branch than the first. The stored remote is
+  again where that name holds no ASCII letter or digit). No remote takes a name of
+  that form: a URL that reads as one, such as `https://local/<10 hex>/<name>`, is
+  refused with `BAD_REPO` on every server. The namespace is made of `<name>` and the
+  branch alone: `code-<name>` for a branch named `main` or `master`,
+  `code-<name>-<branch-slug>` for any other, the one the checkout is on included. Two
+  checkouts whose folders have one name are two repositories that ask for one
+  namespace on one branch: the add of the second answers `REPO_EXISTS`, naming the
+  namespace, where the first holds it, and is added on a branch whose namespace is
+  free. The stored remote is
   the resolved path, the provider is `git`, and the join policy is `approval` whatever
   the call sends: an `open` namespace admits every member of the org at once, which
   matters once sign-in is turned on. A path takes no `access_token` and no
   `git_proxy_identity`.
 - **Which branch.** A blank `branch` is the branch the checkout is on. A checkout whose
-  `HEAD` names a commit and no branch answers `BAD_BRANCH`: pass `branch`. The index
-  holds what the branch has committed; uncommitted changes and untracked files are not
-  read.
+  `HEAD` names a commit and no branch answers `BAD_BRANCH`: pass `branch`. A repository
+  with no commit has no branch, and answers `REMOTE_REFUSED`. The index holds what the
+  branch has committed; uncommitted changes and untracked files are not read.
 - **How it is read.** The branch listing, the check before the add, the clone of the
   mirror and every fetch run in the repository-job sandbox with the listed directory
   mounted read-only and no network. The sandbox is needed whatever
@@ -366,28 +375,36 @@ Each refusal of a path names its reason (`BAD_REPO`):
 | is inside Loom's data directory (its mirrors and checkouts)       | the path is inside Loom's data directory                                                                        |
 | is under `<listed directory>/var`                                 | repository jobs cannot read it: every job hides the `var` of a directory it mounts                              |
 | does not exist, or is a file                                      | which of the two                                                                                                |
-| is one the server has no permission to check                      | the path cannot be read by the server                                                                           |
+| has a link that leads back to itself                              | the path cannot be resolved                                                                                     |
+| is one the server has no permission to look at, or is under one   | the path cannot be checked: the server has no permission                                                        |
 | holds no `.git` and is no bare repository                         | the path is not a git repository                                                                                |
 | is a linked worktree (`git worktree add`)                         | the path of its main repository, which is the one to add                                                        |
 | has any other `.git` file (a submodule, a separate git directory) | its git directory is elsewhere and is not read: add the repository that holds it                                |
 | has a `.git` that is a link                                       | the link is not followed: add the repository it points to                                                       |
 
 The same directory added again, as its path, its `file://` URL or through a link,
-answers `REPO_EXISTS`. While no directory is listed, the user's call answers the
-refusal of a path followed by what to set.
+answers `REPO_EXISTS`. While no directory is listed, the user's call with a value
+written as such a path answers the refusal of a path followed by what to set.
 
 An entry added by path is cloned and fetched only while all three hold: the sandbox
 runs, the server is single-user and only this machine reaches it, and the stored path
-is under a listed directory. Turning sign-in on, binding or publishing the server
-beyond this machine, or taking the directory off the list stops its clone and every
-fetch; the index it has stays readable. `code.repo.add_branch` on it then answers
-`REMOTE_REFUSED`, and so does a call that is not the user's own
+is under a listed directory that a repository job mounts. Turning sign-in on, binding
+or publishing the server beyond this machine, or taking the directory off the list
+stops its clone and every fetch; the index it has stays readable.
+`code.repo.add_branch` on it then answers `REMOTE_REFUSED`, and so does a call that is
+not the user's own
 ([what the workers and `loom code` say](../../operations/code-index-operations.md#repositories-added-by-path)).
 To index it on such a server, add the repository by its remote.
 
 A job that reads any entry's path under a listed directory, an operator's entry
-included, mounts the listed directory and not the path, so a link at that path that
-leads out of the listed directory is not followed.
+included, mounts the listed directory and not the path. A link put at that path that
+leads out of the listed directory then reaches only what every repository job mounts:
+the host's system paths, the server's Python and the toolchains on the job's `PATH`.
+So keep a listed directory, and each directory above it, writable only by the account
+that runs the server. Under a listed directory that no job mounts (the server's home
+or above it, a system path, one that is not there) an operator's entry is read with
+its own path mounted, as under no listed directory, and an entry added by path is not
+read.
 
 The coding-agent plugins find a checkout's index from its remotes, which do not name an
 entry added by path. Name it for them by the last part of its `repo`:

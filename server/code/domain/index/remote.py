@@ -73,7 +73,8 @@ def parse_remote(value: str) -> RemoteSpec:
 
     A bare ``owner/name`` is a GitHub repository. HTTPS and
     SSH remotes may point at any host; local paths and URLs containing credentials
-    are refused because the registry is shared server state.
+    are refused because the registry is shared server state. So is a remote that
+    reads as the name of an entry added by path (`_network_spec`).
     """
     raw = (value or "").strip().rstrip("/")
     if not raw or any(c in raw for c in ("\n", "\r", "\0")):
@@ -91,7 +92,7 @@ def parse_remote(value: str) -> RemoteSpec:
         path = _clean_path(scp.group("path"))
         provider = _KNOWN_HOSTS.get(host, "git")
         repo = path if provider == "github" else f"{host}/{path}"
-        return RemoteSpec(repo, raw if raw.endswith(".git") else f"{raw}.git", provider, host)
+        return _network_spec(repo, raw if raw.endswith(".git") else f"{raw}.git", provider, host)
 
     parsed = urlsplit(raw)
     if parsed.scheme not in {"https", "ssh"} or not parsed.hostname:
@@ -115,6 +116,19 @@ def parse_remote(value: str) -> RemoteSpec:
     if parsed.scheme == "ssh" and parsed.username:
         netloc = f"{parsed.username}@{netloc}"
     url = urlunsplit((parsed.scheme, netloc, f"/{path}.git", "", ""))
+    return _network_spec(repo, url, provider, host)
+
+
+def _network_spec(repo: str, url: str, provider: str, host: str) -> RemoteSpec:
+    """The spec of a remote reached over the network, or ValueError where it reads as an
+    entry added by path (`_PATH_REPO`): in its name, in its key (`repo_key`, which names
+    the mirror) or in the text its id is hashed from (`host_owner_name`). The name is
+    compared as a key folds it, so another letter case, a percent-escape, a port and a
+    dot after the host are refused too. No remote this function takes then gives an
+    entry the name, the mirror or the id of one added by path."""
+    texts = (repo_key(repo, ""), repo_key(repo, url), host_owner_name(url))
+    if any(_PATH_REPO.fullmatch(text) for text in texts):
+        raise ValueError(_READS_AS_PATH_ENTRY)
     return RemoteSpec(repo, url, provider, host)
 
 
@@ -545,10 +559,20 @@ def entry_tag(git_remote: str, repo: str) -> str:
 # and answers.
 _UNSTORED = re.compile(r"[\x00-\x1f\x7f-\x9f\ud800-\udfff]")
 _NOT_A_SERVER_PATH = (
-    "a path on the server is written as an absolute path, or as file:// and an absolute path"
+    "a path on the server is written as an absolute path, or as file:/// followed by one"
 )
+_NOT_A_FILE_URL = (
+    "a file URL names a path on the server as file:///<absolute path>: no host (localhost "
+    "included), no query, no fragment, and escapes that decode as UTF-8"
+)
+_DOT_SEGMENT = "a path on the server holds no `.` or `..` segment"
 # The name of a repository added by its path: `local/`, 10 hex of the path, a slug.
 _PATH_REPO = re.compile(r"local/[0-9a-f]{10}/[a-z0-9._-]+")
+# What `parse_remote` answers for a remote that reads as such a name.
+_READS_AS_PATH_ENTRY = (
+    "repository remote must not read as local/<10 hex>/<name>, the name of a repository "
+    "added by path"
+)
 # not a setting: the readable part of a name, which the hash before it already tells apart
 _PATH_SLUG_MAX = 100
 
@@ -574,23 +598,28 @@ def server_path(value: str) -> str:
     `require_local_file_url` refuses it: one rule for `file` URLs across the code index.
     The path is what Loom then resolves, stores, mounts and hands to git, never the URL,
     so no program reads the URL a second way. A value over REFERENCE_CHARS_MAX
-    characters, and a path that is not absolute after decoding or that holds a control
-    character (`storable_path`), are refused: nothing is read from the disk for them."""
+    characters, and a path that is not absolute after decoding, that holds a control
+    character (`storable_path`) or that has a `.` or `..` segment, are refused: nothing
+    is read from the disk for them. A `..` is applied after the links before it are
+    resolved, so where a path with one ends would tell whether a link stands outside the
+    listed directories."""
     if len(value) > REFERENCE_CHARS_MAX:
         raise ValueError(f"a path on the server is at most {REFERENCE_CHARS_MAX} characters")
     path = value.strip()
     if path[:7].lower() == "file://":
         rest = path[7:]
         if not rest.startswith("/") or "?" in rest or "#" in rest:
-            raise ValueError(_NOT_A_SERVER_PATH)
+            raise ValueError(_NOT_A_FILE_URL)
         try:
             path = unquote(rest, errors="strict")
         except UnicodeDecodeError:
-            raise ValueError(_NOT_A_SERVER_PATH) from None
+            raise ValueError(_NOT_A_FILE_URL) from None
     if not path.startswith("/"):
         raise ValueError(_NOT_A_SERVER_PATH)
     if not storable_path(path):
         raise ValueError("a path on the server holds no control character")
+    if any(part in (".", "..") for part in path.split("/")):
+        raise ValueError(_DOT_SEGMENT)
     return path
 
 
@@ -610,8 +639,9 @@ def path_repo_name(resolved: str) -> str:
 
 
 def is_path_repo(repo: str) -> bool:
-    """Whether `repo` is a name `path_repo_name` gives. `parse_remote` refuses such a
-    name, so no caller sends one as a remote."""
+    """Whether `repo` is a name `path_repo_name` gives. `parse_remote` refuses a remote
+    that reads as one (`_network_spec`), so no remote it takes names an entry so; an
+    operator entry is named as the operator wrote it."""
     return _PATH_REPO.fullmatch(repo) is not None
 
 

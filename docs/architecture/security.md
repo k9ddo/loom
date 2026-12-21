@@ -2492,51 +2492,81 @@ The reasons, and what bounds the read:
   another tenant's checkout, or its own disk, into an index that member reads. The one
   user already reads that disk. Every other caller (a call with a token, a server with
   sign-in on, one bound, published or proxied beyond this machine, a peer that is not
-  loopback, a transport with no HTTP peer) gets the refusal a path always got, in the
-  same bytes, before the server resolves, stats or opens anything: the answer does not
-  say whether a path exists, or that this server takes paths
-  (`repo_admin._named_remote`).
+  loopback, a transport with no HTTP peer) gets the one refusal every server gives a
+  path, that a repository must use HTTPS or SSH, before the server resolves, stats or
+  opens anything: the answer does not say whether a path exists, or that this server
+  takes paths (`repo_admin._named_remote`).
 - **Why only under a listed directory.** Any process on the machine that calls the HTTP
   port decides as the user (above), and the port forwards and containers listed there
   make a caller from elsewhere a loopback peer. The list is the operator's bound on what
   such a caller can have indexed: it is empty by default, set in the server's
   environment, read at start and resolved once. A path is admitted after its links are
-  resolved (`local_paths.admit`), and a path outside the list, a link that leads out of
-  it and a path that is not there are refused in one sentence.
+  resolved (`local_paths.admit`). What the answer tells of the disk:
+  - A path that resolves to outside the list gets one sentence whether it is there or
+    not, a link that leads out of the list included.
+  - A path with a `.` or `..` segment is refused as written, with nothing resolved:
+    where `..` leads depends on the links before it, so its answer would tell whether
+    a name outside the list is a link.
+  - A path that resolves to under a listed directory gets its reason: it is not
+    there, is no directory, holds no repository, has a link that leads back to itself,
+    or is one the server has no permission to look at. The user, and any caller that
+    decides as the user, learns that much of what a listed directory holds.
 - **What confines the read is the mount.** The check runs before the job, and the path
   can change between the two. A job that reads a path under a listed directory mounts
   that directory read-only, never the path (`gitrepo.remote_access`), with no network
-  and one writable directory: the clone's target, or the mirror for a fetch. A link put
-  at the path afterwards that leads out of the listed directory names nothing inside
-  the job. This holds for every entry whose remote is a path under a listed directory,
-  an operator's included. A listed directory that is the server's home or above it, or
-  a system path, is refused at the add: no job mounts those. Without the sandbox there
-  is no mount, so a path is refused whatever
-  `LOOM_CODE_SELF_SERVICE_GIT_UNSANDBOXED` says.
+  and at most one writable directory: the clone's target, or the mirror for a fetch. A
+  link put at the path afterwards that leads out of the listed directory reaches,
+  inside the job, only what every repository job mounts: the host's system paths, the
+  server's Python and the toolchains on the job's `PATH`. It reaches no other
+  directory of the disk. The list is resolved once, at start, so a directory above a
+  listed one that is replaced by a link afterwards moves what the job mounts. So a
+  listed directory, and each directory above it, must be writable only by the account
+  the server runs as. This holds for every entry whose remote is a path under a
+  listed directory a job mounts, an operator's included. No job mounts a listed
+  directory that is the server's home or above it, a system path, or not there: a
+  path under one is refused at the add, an entry added by path under one is not read
+  (`local_paths.path_entry_skip`), and an operator's entry under one is read with its
+  own path mounted, as an entry under no listed directory is, since the operator
+  wrote that path. Without the sandbox there is no mount, so a path is refused
+  whatever `LOOM_CODE_SELF_SERVICE_GIT_UNSANDBOXED` says.
 - **The repository's own config.** The checkout has a git config of its own, which can
   name programs and remotes. Loom starts no git process on that repository outside a
   job: each read (`ls-remote`, the clone, a fetch) runs git's `upload-pack` on it inside
-  the job, where a program it started would have no network, the listed directory
-  read-only, and the job's one writable directory. Each such job also carries
-  `GIT_NO_LAZY_FETCH=1`, which asks git to fetch no object the repository lacks, since
-  that config can name the remote to fetch it from. The sandbox suite builds a checkout
-  whose config sets `core.fsmonitor`, `core.hooksPath`, `core.sshCommand`,
-  `uploadpack.packObjectsHook` and a promisor remote with an `ext::` URL, removes an
-  object, and fails when a read of it leaves a file of that program in the listed
-  directory, the clone's target or the mirror, or when the mirror takes one of those
-  keys or a hook (`tests/unit/test_repo_job_sandbox_hostile.py`).
+  the job. A program started there has no network, the listed directory read-only, and
+  the job's writable directory: none for `ls-remote`, the clone's target, or the
+  mirror for a fetch. The sandbox protects nothing past that directory. The server's
+  git reads a mirror outside any job, as a plain process, so a program that ran once
+  inside a clone or a fetch could leave configuration or a hook in the mirror that
+  runs outside it. That holds for every mirror, a network remote's included. What
+  keeps a checkout's config from running a program inside the job is git: in a release
+  with that change, its `upload-pack` fetches no object the repository lacks from a
+  promisor remote, and each such job carries `GIT_NO_LAZY_FETCH=1`, which asks the same of a git that knows the
+  variable. Loom checks the host's git for neither. So list only directories whose
+  checkouts the account that runs the server would run git in itself, and keep the
+  host's git at a release whose `upload-pack` fetches no missing object. The sandbox
+  suite builds a checkout whose config sets `core.fsmonitor`, `core.hooksPath`,
+  `core.sshCommand`, `uploadpack.packObjectsHook` and a promisor remote with an
+  `ext::` URL, removes an object, and fails when a read of it leaves a file of that
+  program in the listed directory, the clone's target or the mirror, or when the
+  mirror takes one of those keys or a hook
+  (`tests/unit/test_repo_job_sandbox_hostile.py`). It shows that for the git of the
+  host it runs on.
 - **What reading the checkout stores.** The index holds what the branch has committed,
-  as for a remote. `admit` reads the path's type, whether it holds `.git`, `HEAD` and
-  `objects`, and, where `.git` is a regular file, its first 4,096 bytes, opened without
-  following a link. A `.git` that is a link is not followed.
+  as for a remote. `admit` resolves the path's links, then reads the path's type,
+  whether it holds `.git`, `HEAD` and `objects`, and, where `.git` is a regular file,
+  its first 4,096 bytes, opened without following a link. A `.git` that is a link is
+  not followed.
 - **Where the path is stored and shown.** The entry's remote is the resolved path
   (`loom.code_repos.git_remote`), shown where the URL of a network remote is
   ([above](#the-gate)): the add's answer, `code.repos` and `code.index_status` for the
-  namespace's viewers. The entry's name holds ten hex digits of a hash of the path,
-  which lets a reader who knows a path confirm it. The audit row of the add holds the
-  name and the namespace, not the path as typed. A refusal names the path the user
-  sent, the listed directory, and for a linked worktree the path of its main
-  repository, read from the worktree's `.git` file; only the user reads a refusal.
+  namespace's viewers. A stored path holds no C0 or C1 control character and no byte
+  that is not UTF-8; any other character, a Unicode format character included, is
+  stored and shown as written. The entry's name holds the first ten hex digits of the
+  SHA-256 of the resolved path, computed with no key, so whoever reads the name can
+  test a path they guess against it. The audit row of the add holds the name and the
+  namespace, not the path as typed. A refusal names the path the user sent, the listed
+  directory, and for a linked worktree the path of its main repository, read from the
+  worktree's `.git` file; only the user reads a refusal.
 - **When sign-in is turned on.** The entry and its index stay, and its namespace is
   `approval`: no member joins without an admin, whatever the add asked for. Its path is
   no longer read: the ingest pass, a host's mirror round, a history read's clone, the
@@ -2547,7 +2577,9 @@ The reasons, and what bounds the read:
   published or proxied beyond this machine, once the directory leaves the list, and on
   a host without the sandbox. A registry entry with a local remote and another name,
   such as a branch added to an operator entry over a path, is not under this rule: the
-  operator configured its path.
+  operator configured its path. No network remote takes the name of an entry added by
+  path: `code.repo.add` refuses a remote that reads as one, such as
+  `https://local/<10 hex>/<name>`.
 
 ### What a new name may claim
 

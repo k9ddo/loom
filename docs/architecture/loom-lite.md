@@ -498,11 +498,11 @@ can. A path inside the directories where Lite keeps its mirrors and checkouts is
 refused. With Lite running, the `loom` command that comes with it sends the call:
 
 ```bash
-uvx --python 3.13 --from clickhouse-loom-lite loom call code.repo.add org=<org> repo=/home/me/src/widgets
+uvx --python 3.13 --from clickhouse-loom-lite loom call --server http://127.0.0.1:7777 code.repo.add org=<org> repo=/home/me/src/widgets
 ```
 
-With authentication turned on, Lite takes no path and stops reading the checkouts it
-has ([why](security.md#a-path-the-one-user-names)).
+`--server` is Lite's address, with the port `--port` named if it named one. With
+authentication turned on, Lite takes no path and stops reading the checkouts it has ([why](security.md#a-path-the-one-user-names)).
 
 ## Packaging
 

@@ -50,17 +50,26 @@ def _list(monkeypatch: pytest.MonkeyPatch, *directories: Path | str) -> None:
 
 
 @contextlib.contextmanager
-def _no_disk(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
-    """Inside the block, every call that resolves, stats or opens a path fails the
-    test. The block ends it: the report of a failure reads source files."""
+def _no_disk(monkeypatch: pytest.MonkeyPatch, under: Path | str = "/") -> Iterator[None]:
+    """Inside the block, every call that resolves, stats or opens `under` or a path
+    beneath it fails the test: any absolute path, unless the test names one. The block
+    ends it: the report of a failure reads source files."""
+    top = str(under).rstrip("/")
 
-    def _read(*args: Any, **_kwargs: Any) -> Any:
-        raise AssertionError(f"the disk was read: {args}")
+    def _guarded(real: Any) -> Any:
+        def _read(*args: Any, **kwargs: Any) -> Any:
+            first = args[0] if args else ""
+            asked = os.fsdecode(first) if isinstance(first, str | bytes | os.PathLike) else ""
+            if asked == top or asked.startswith(top + "/"):
+                raise AssertionError(f"the disk was read: {args}")
+            return real(*args, **kwargs)
+
+        return _read
 
     with monkeypatch.context() as patched:
-        patched.setattr(os.path, "realpath", _read)
+        patched.setattr(os.path, "realpath", _guarded(os.path.realpath))
         for name in ("stat", "lstat", "open", "readlink", "listdir", "scandir"):
-            patched.setattr(os, name, _read)
+            patched.setattr(os, name, _guarded(getattr(os, name)))
         yield
 
 
@@ -312,19 +321,79 @@ def test_a_missing_path_and_a_file_under_a_listed_directory_are_named(host: Any)
 def test_a_check_the_server_may_not_make_refuses_the_path(
     host: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Fails when a check `admit` has no permission to make (a listed directory under
-    one the server may not search) ends the call as an error of the server, or when the
-    refusal shows the path the error names: it need not be the one the caller sent."""
+    """Fails when a check `admit` cannot make (a listed directory under one the server
+    may not search, a disk that answers an error) ends the call as an error of the
+    server, or when the refusal shows the path the error names: it need not be the one
+    the caller sent."""
     _home, src = host
     repo = _checkout(src / "repo")
+    answers = {
+        PermissionError(13, "Permission denied", "/elsewhere/private"): (
+            f"{repo} cannot be checked: the server has no permission to look at it or at a "
+            "directory above it"
+        ),
+        OSError(5, "Input/output error", "/elsewhere/private"): (
+            f"{repo} cannot be read by the server (OSError)"
+        ),
+    }
+    for error, answer in answers.items():
 
-    def _denied(*_args: Any, **_kwargs: Any) -> Any:
-        raise PermissionError(13, "Permission denied", "/elsewhere/private")
+        def _failed(*_args: Any, _error: OSError = error, **_kwargs: Any) -> Any:
+            raise _error
 
-    with monkeypatch.context() as patched:
-        patched.setattr(sandbox, "mount_refusal", _denied)
-        refusal = _refusal(repo)
-    assert refusal == f"{repo} cannot be read by the server (PermissionError)"
+        with monkeypatch.context() as patched:
+            patched.setattr(sandbox, "mount_refusal", _failed)
+            refusal = _refusal(repo)
+        assert refusal == answer
+
+
+def test_a_directory_the_server_may_not_search_is_told_so(host: Any) -> None:
+    """Fails when a path the server has no permission to look at is answered as a
+    missing one or as no repository: a checkout under a directory it may not search,
+    that directory itself, and a checkout whose own mode forbids the look at its
+    `.git`. The answer shows the path as written and nothing of the error."""
+    if os.geteuid() == 0:
+        pytest.skip("root searches every directory, so no look is refused")
+    _home, src = host
+    locked = src / "locked"
+    repo = _checkout(locked / "repo")
+    closed = _checkout(src / "closed")
+    locked.chmod(0)
+    closed.chmod(0)
+    try:
+        refusals = [_refusal(repo), _refusal(locked), _refusal(closed)]
+    finally:
+        locked.chmod(0o755)
+        closed.chmod(0o755)
+    said = (
+        "cannot be checked: the server has no permission to look at it or at a directory above it"
+    )
+    assert refusals == [f"{repo} {said}", f"{locked} {said}", f"{closed} {said}"]
+
+
+def test_a_link_that_leads_back_to_itself_is_refused(host: Any) -> None:
+    """Fails when a path whose links never end (two links that name each other, a link
+    to itself, a path through one) ends the call as an error of the server: the checks
+    after the resolution follow a link, and on such a one without end. A link whose
+    target is not there is a missing path, and a loop outside the listed directories,
+    named itself or through a link under one, is the one sentence for a path outside
+    them."""
+    home, src = host
+    for name, target in (("a", "b"), ("b", "a"), ("self", "self"), ("dangling", "nowhere")):
+        (src / name).symlink_to(src / target)
+    said = (
+        "cannot be resolved: one of its symlinks leads back to itself, or changed while it was read"
+    )
+    for path in (src / "a", src / "self", src / "a" / "repo"):
+        assert _refusal(path) == f"{path} {said}"
+    assert _refusal(src / "dangling") == f"{src}/dangling does not exist"
+    outside = home.parent / "outside"
+    outside.mkdir()
+    (outside / "x").symlink_to(outside / "y")
+    (outside / "y").symlink_to(outside / "x")
+    (src / "out").symlink_to(outside / "x")
+    assert _refusal(outside / "x") == local_paths.NOT_LISTED
+    assert _refusal(src / "out") == local_paths.NOT_LISTED
 
 
 def test_a_listed_home_directory_or_one_above_it_admits_nothing(
@@ -521,33 +590,41 @@ def test_a_link_to_a_path_no_row_stores_is_refused(host: Any) -> None:
 # --- the rule every later clone and fetch asks ------------------------------------------
 
 
-def _path_entry(path: str = "/work/src/widgets", **fields: Any) -> Any:
+def _path_entry(path: Path | str, **fields: Any) -> Any:
     """The registry entry `code.repo.add` writes for the resolved path `path`."""
-    name = path_repo_name(path)
+    name = path_repo_name(str(path))
     return repo_config(
-        org="acme", namespace="code-widgets", repo=name, git_remote=path, git_branch="main",
-        source="registry", **fields,
+        org="acme", namespace="code-widgets", repo=name, git_remote=str(path),
+        git_branch="main", source="registry", **fields,
     )  # fmt: skip
 
 
 @pytest.fixture
-def local_server(monkeypatch: pytest.MonkeyPatch) -> None:
-    """A single-user server only this machine reaches, with the sandbox, which lists
-    `/work/src`."""
+def local_server(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
+    """A single-user server only this machine reaches, with the sandbox, whose HOME is
+    `<tmp>/home` and which lists the directory `<tmp>/work/src`: that directory. The
+    entries of these cases sit under it and are not on the disk."""
+    base = Path(os.path.realpath(tmp_path))
+    src = base / "work" / "src"
+    src.mkdir(parents=True)
+    (base / "home").mkdir()
+    monkeypatch.setenv("HOME", str(base / "home"))
     single_user.serve(monkeypatch)
     monkeypatch.setattr(sandbox, "_available", True)
-    _list(monkeypatch, "/work/src")
+    _list(monkeypatch, src)
+    return src
 
 
-def test_an_entry_added_by_path_is_read_where_its_rule_holds_and_no_file_is_read(
-    local_server: None, monkeypatch: pytest.MonkeyPatch
+def test_an_entry_added_by_path_is_read_where_its_rule_holds_and_its_path_is_never_read(
+    local_server: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Fails when the rule refuses an entry on a single-user server only this machine
     reaches, with the sandbox and its directory listed, or when answering it resolves,
-    stats or opens a path: the ingest pass and the mirror round ask on the event loop."""
-    cfg = _path_entry()
+    stats or opens the entry's path: the rule looks at the listed directory and the
+    server's home, and the path may be anything by then."""
+    cfg = _path_entry(local_server / "widgets")
     assert local_paths.is_path_entry(cfg)
-    with _no_disk(monkeypatch):
+    with _no_disk(monkeypatch, under=cfg.git_remote):
         answers = (
             local_paths.path_entry_skip(cfg),
             compiler_tier.unsandboxed_skip(cfg, "code_ingest", git_only=True),
@@ -557,12 +634,12 @@ def test_an_entry_added_by_path_is_read_where_its_rule_holds_and_no_file_is_read
 
 
 def test_without_the_sandbox_an_entry_added_by_path_is_not_read(
-    local_server: None, monkeypatch: pytest.MonkeyPatch
+    local_server: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Fails when a host without the sandbox clones or fetches an entry added by path,
     with LOOM_CODE_SELF_SERVICE_GIT_UNSANDBOXED on too: a plain process is confined by
     no mount, so it would read wherever the path leads by then."""
-    cfg = _path_entry()
+    cfg = _path_entry(local_server / "widgets")
     monkeypatch.setattr(sandbox, "_available", False)
     for waived in (False, True):
         monkeypatch.setattr(settings, "code_self_service_git_unsandboxed", waived)
@@ -575,12 +652,12 @@ def test_without_the_sandbox_an_entry_added_by_path_is_not_read(
 
 @pytest.mark.parametrize("posture", single_user.NOT_LOCAL)
 def test_an_entry_added_by_path_is_not_read_once_the_server_is_not_one_user_s(
-    local_server: None, monkeypatch: pytest.MonkeyPatch, posture: str
+    local_server: Path, monkeypatch: pytest.MonkeyPatch, posture: str
 ) -> None:
     """Fails when an entry added by path is cloned or fetched after sign-in is turned
     on, or after the server is bound, published or proxied beyond this machine: the
     path was one user's to name, on a server only they reached."""
-    cfg = _path_entry()
+    cfg = _path_entry(local_server / "widgets")
     single_user.serve(monkeypatch, **single_user.NOT_LOCAL[posture])
     assert local_paths.path_entry_skip(cfg) == local_paths.SINGLE_USER_SKIP
     assert local_paths.SINGLE_USER_SKIP == (
@@ -590,38 +667,41 @@ def test_an_entry_added_by_path_is_not_read_once_the_server_is_not_one_user_s(
 
 
 def test_an_entry_added_by_path_is_not_read_on_a_server_launched_on_every_address(
-    local_server: None, monkeypatch: pytest.MonkeyPatch
+    local_server: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Fails when the rule reads the settings alone: the launcher's listen address
     opens the server to other machines too."""
     monkeypatch.setenv("LOOM_LISTEN_HOST", "0.0.0.0")
-    assert local_paths.path_entry_skip(_path_entry()) == local_paths.SINGLE_USER_SKIP
+    cfg = _path_entry(local_server / "widgets")
+    assert local_paths.path_entry_skip(cfg) == local_paths.SINGLE_USER_SKIP
 
 
 def test_an_entry_whose_directory_left_the_list_is_not_read(
-    local_server: None, monkeypatch: pytest.MonkeyPatch
+    local_server: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Fails when an entry added by path is still cloned or fetched after its
     directory is taken off LOOM_CODE_LOCAL_ROOTS, or after the list is emptied: the
     list is what the operator allows to be read, at every read."""
-    cfg = _path_entry()
-    for listed in ((), ("/work/other",), ("/work/src/widgets/deeper",)):
+    cfg = _path_entry(local_server / "widgets")
+    work = local_server.parent
+    (work / "other").mkdir()
+    for listed in ((), (work / "other",), (local_server / "widgets" / "deeper",)):
         _list(monkeypatch, *listed)
         assert local_paths.path_entry_skip(cfg) == local_paths.ROOT_SKIP, listed
     assert local_paths.ROOT_SKIP == (
         "repository added by path, no clone or fetch: its path is not under a directory "
-        "LOOM_CODE_LOCAL_ROOTS lists"
+        "LOOM_CODE_LOCAL_ROOTS lists that a repository job mounts"
     )
-    _list(monkeypatch, "/work")
+    _list(monkeypatch, work)
     assert local_paths.path_entry_skip(cfg) == ""
 
 
 def test_the_rule_names_its_first_reason(
-    local_server: None, monkeypatch: pytest.MonkeyPatch
+    local_server: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Fails when the order of the reasons changes: the sandbox, then the server, then
     the list. An operator fixes them in that order."""
-    cfg = _path_entry()
+    cfg = _path_entry(local_server / "widgets")
     _list(monkeypatch)
     single_user.serve(monkeypatch, **single_user.NOT_LOCAL["sign-in on"])
     assert local_paths.path_entry_skip(cfg) == local_paths.SINGLE_USER_SKIP
@@ -629,11 +709,11 @@ def test_the_rule_names_its_first_reason(
     assert local_paths.path_entry_skip(cfg) == local_paths.SANDBOX_SKIP
 
 
-def test_no_skip_sentence_holds_a_path(local_server: None, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_no_skip_sentence_holds_a_path(local_server: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Fails when a reason the rule answers shows the entry's path or its name: a reason
     reaches pass notes and health text, which other principals read once sign-in is
     on."""
-    cfg = _path_entry("/work/src/private-name")
+    cfg = _path_entry(local_server / "private-name")
     reasons = []
     with monkeypatch.context() as stopped:
         stopped.setattr(sandbox, "_available", False)
@@ -644,9 +724,13 @@ def test_no_skip_sentence_holds_a_path(local_server: None, monkeypatch: pytest.M
     with monkeypatch.context() as stopped:
         _list(stopped, "/work/other")
         reasons.append(local_paths.path_entry_skip(cfg))
+    with monkeypatch.context() as stopped:
+        _list(stopped, "/")
+        reasons.append(local_paths.path_entry_skip(cfg))
     assert len(set(reasons)) == 3 and all(reasons)
     for reason in reasons:
         assert "private-name" not in reason and "/work" not in reason and cfg.repo not in reason
+        assert str(local_server.parent.parent) not in reason
 
 
 # Registry entries with a local remote that no caller named a path for, and an operator's
@@ -700,14 +784,81 @@ def test_an_entry_named_as_one_added_by_path_over_a_network_remote_is_none() -> 
     assert not local_paths.is_path_entry(cfg)
 
 
+_NOT_MOUNTED = ("home", "above-home", "every-path", "system", "not-there")
+
+
+@pytest.mark.parametrize("listed", _NOT_MOUNTED)
+def test_an_entry_under_a_listed_directory_no_job_mounts_is_not_read(
+    host: Any, monkeypatch: pytest.MonkeyPatch, listed: str
+) -> None:
+    """Fails when an entry added by path is cloned or fetched while the listed
+    directory that holds its path is one no job mounts: the server's home, a directory
+    above it, `/`, a system path, a directory that is not there. Its job would mount
+    the path itself, and nothing would confine the read once a link stands at the
+    path. The entry's path is not looked at."""
+    home, src = host
+    single_user.serve(monkeypatch)
+    monkeypatch.setattr(sandbox, "_available", True)
+    assert local_paths.path_entry_skip(_path_entry(src / "widgets")) == ""
+    gone = home.parent / "gone"
+    directory, path = {
+        "home": (home, src / "widgets"),
+        "above-home": (home.parent, src / "widgets"),
+        "every-path": (Path("/"), src / "widgets"),
+        "system": (Path("/usr"), Path("/usr/share/widgets")),
+        "not-there": (gone, gone / "widgets"),
+    }[listed]
+    cfg = _path_entry(path)
+    _list(monkeypatch, directory)
+    assert gitrepo.listed_root(cfg.git_remote) == str(directory)
+    with _no_disk(monkeypatch, under=cfg.git_remote):
+        answers = (
+            gitrepo.mounted_root(cfg.git_remote),
+            local_paths.path_entry_skip(cfg),
+            compiler_tier.unsandboxed_skip(cfg, "code_ingest", git_only=True),
+            bootstrap.network_refusal(cfg),
+        )
+    assert answers == ("", *[local_paths.ROOT_SKIP] * 3)
+
+
+@pytest.mark.parametrize("listed", ["home", "every-path", "system"])
+def test_an_operator_entry_under_a_listed_directory_no_job_mounts_is_read_at_its_path(
+    host: Any, monkeypatch: pytest.MonkeyPatch, listed: str
+) -> None:
+    """Fails when listing a directory no job mounts stops the read of an operator's
+    entry under it: its job mounts the path itself, as with no directory listed, in
+    both spellings of the remote, and the rule of an entry added by path is not asked
+    of it. Under a listed directory a job mounts, its job mounts that directory."""
+    home, src = host
+    single_user.serve(monkeypatch)
+    monkeypatch.setattr(sandbox, "_available", True)
+    directory, remote = {
+        "home": (home, f"{home}/mirrors/widgets.git"),
+        "every-path": (Path("/"), f"{home.parent}/srv/widgets.git"),
+        "system": (Path("/usr"), "/usr/share/widgets.git"),
+    }[listed]
+    cfg = repo_config(
+        org="acme", namespace="code-widgets", repo="acme/widgets", git_remote=remote,
+        git_branch="main", source="config",
+    )  # fmt: skip
+    _list(monkeypatch, directory)
+    assert gitrepo.listed_root(remote) == str(directory)
+    for spelling in (remote, f"file://{remote}"):
+        assert gitrepo.remote_access(spelling) == {"readonly": [Path(remote)]}
+    assert local_paths.path_entry_skip(cfg) == ""
+    assert compiler_tier.unsandboxed_skip(cfg, "code_ingest", git_only=True) == ""
+    _list(monkeypatch, src)
+    assert gitrepo.remote_access(f"{src}/mirror.git") == {"readonly": [src]}
+
+
 # --- after sign-in is turned on ---------------------------------------------------------
 
 
 @pytest.fixture
-def signed_in(local_server: None, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Any:
+def signed_in(local_server: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Any:
     """An entry added by path while the server was one user's, on which sign-in has
     since been turned on. Its mirror is not on this host."""
-    cfg = _path_entry(git_dir=str(tmp_path / "mirrors" / "widgets.git"))
+    cfg = _path_entry(local_server / "widgets", git_dir=str(tmp_path / "mirrors" / "widgets.git"))
     single_user.serve(monkeypatch, **single_user.NOT_LOCAL["sign-in on"])
     return cfg
 
@@ -852,14 +1003,14 @@ def test_a_command_that_reads_the_mirror_alone_does_not_ask(
 
 
 def test_the_commands_run_an_entry_whose_rule_holds(
-    local_server: None, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    local_server: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     """Fails when a `loom code` command exits for an entry added by path on a
     single-user server only this machine reaches, with the sandbox and its directory
     listed: `init` reaches the clone."""
     from server.cli import code_maintenance
 
-    cfg = _path_entry(git_dir=str(tmp_path / "mirrors" / "widgets.git"))
+    cfg = _path_entry(local_server / "widgets", git_dir=str(tmp_path / "mirrors" / "widgets.git"))
     _command(monkeypatch, cfg)
     cloned: list[Any] = []
 
@@ -870,3 +1021,34 @@ def test_the_commands_run_an_entry_whose_rule_holds(
     monkeypatch.setattr(bootstrap, "clone_mirror", _clone)
     assert asyncio.run(code_maintenance._init(argparse.Namespace())) == 1
     assert cloned == [cfg]
+
+
+def test_scip_full_notes_which_rule_skipped_an_entry(
+    signed_in: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Fails when `loom code scip-full` notes the skip of an entry added by path as one
+    for a missing sandbox: this host has the sandbox, and the note's `skipped` says
+    which rule stopped the run. An entry skipped for the missing sandbox keeps its
+    note."""
+    from server.cli import code_scip
+    from server.code.store import index as code_index
+
+    class _Store:
+        async def get_state(self, _org: str, _namespace: str, _key: str) -> str:
+            return "a" * 40
+
+    noted: list[dict[str, Any]] = []
+    paths = (Path("/checkout"), Path("/bare"), Path("/scip-clang"), [])
+    monkeypatch.setattr(code_index, "CodeRepo", _Store)
+    monkeypatch.setattr(code_scip, "_scip_full_paths", lambda _args, _cfg: paths)
+    monkeypatch.setattr(code_scip, "_note", lambda **counters: noted.append(counters))
+    args = argparse.Namespace(apply_delta="")
+    assert asyncio.run(code_scip._scip_full_locked(args, "acme", "code-widgets", signed_in)) == 0
+    assert noted == [{"skipped": "path_entry", "reason": local_paths.SINGLE_USER_SKIP}]
+    network = repo_config(
+        org="acme", namespace="code-api", repo="acme/api", source="registry",
+        git_remote="https://git.example/acme/api.git",
+    )  # fmt: skip
+    monkeypatch.setattr(sandbox, "_available", False)
+    assert asyncio.run(code_scip._scip_full_locked(args, "acme", "code-api", network)) == 0
+    assert noted[1:] == [{"skipped": "unsandboxed", "reason": compiler_tier.UNSANDBOXED_SKIP}]
