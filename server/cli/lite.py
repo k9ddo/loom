@@ -524,6 +524,10 @@ def _server_env(settings: Any, data: Path, *, ephemeral: bool = False) -> dict[s
         # The server and the restore commands must read identical UTF-8 migration bytes.
         env.update(PYTHONUTF8="1", PYTHONIOENCODING="utf-8")
     env.setdefault("LOOM_ENV_FILE", str(data / SETTINGS_FILE))
+    if named := env.get("LOOM_ENV_FILE"):
+        # The server's settings expand a `~` but its dotenv copy opens the path as given:
+        # expanded, both read the file Lite read.
+        env["LOOM_ENV_FILE"] = str(Path(named).expanduser())
     if settings.jwt_secret_is_dev_default():
         env["LOOM_JWT_SECRET"] = secret(data)
     if ephemeral and "adoption_telemetry_enabled" not in settings.model_fields_set:
@@ -636,9 +640,10 @@ def _key_only_in_file(settings: Any, env_file: str | None) -> tuple[str, str] | 
     the first key set there in the order the server infers a provider from keys, else
     None. The key counts as the user's choice of its provider, but the server Lite starts
     does not choose its provider from it: that server loads its settings before its
-    dotenv load copies the file's keys, so it runs the fake LLM until the key is exported
-    or the file sets LOOM_LLM_PROVIDER, which its settings read from the file; its client
-    then finds the key that copy put in its environment."""
+    dotenv load copies the file's keys, so it runs the fake LLM, or an LLM saved in Models
+    & keys, until the key is exported or the file sets LOOM_LLM_PROVIDER, which its
+    settings read from the file; its client then finds the key that copy put in its
+    environment."""
     from server.core.llm_provider import KEY_ENV_BY_PROVIDER
 
     if settings.llm_provider_source() != "nothing set":
@@ -753,10 +758,13 @@ def _llm_kept(settings: Any, env_file: str | None, data: Path, elsewhere: bool) 
         provider, key = found
         file = (env_file if elsewhere else None) or SETTINGS_FILE
         fix = f"export {key}, or set LOOM_LLM_PROVIDER={provider} in {file}"
+        # A served directory's store can hold an LLM saved in Models & keys, which the
+        # server runs over the fake one.
+        saved = " unless an LLM is saved in Models & keys" if (data / "metadata").is_dir() else ""
         return (
             f"{key} in {file} counts as choosing its provider, but the server Lite starts "
-            "chooses its provider before it reads that file's keys, so it runs the fake LLM "
-            f"({fix}{'' if elsewhere else f'; {option} over it'})"
+            "chooses its provider before it copies that file's keys into its environment, so "
+            f"it runs the fake LLM{saved} ({fix}{'' if elsewhere else f'; {option} over it'})"
         )
     if _llm_chosen(settings):
         why = f"the environment or {SETTINGS_FILE} chooses an LLM ({option} over it)"

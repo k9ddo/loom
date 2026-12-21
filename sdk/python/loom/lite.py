@@ -152,12 +152,15 @@ def start(
     application's environment or in Lite's settings file (that `loom.env`, or the file
     `LOOM_ENV_FILE` names). A key alone chooses its provider, so with one in the
     application's environment the preset writes nothing and extraction runs on that
-    provider. On a directory Lite has served it writes nothing either. When it writes
-    nothing, `lite.log` says so, except where Lite already runs the local provider with
-    the preset's lines (the models and keys guide, under Loom Lite, gives the rule).
-    With `LOOM_ENV_FILE` naming another file or empty, that first start writes nothing
-    either: Lite exits, and `lite.log` gives the lines to set in that file or in the
-    application's environment.
+    provider. A key only in Lite's settings file counts as chosen too, but the server
+    Lite starts does not choose its provider from it and runs the fake LLM unless one is
+    saved in Models & keys; `lite.log` names the fix, which is to export the key or set
+    `LOOM_LLM_PROVIDER` in that file. On a directory Lite has served the preset writes
+    nothing either. When it writes nothing, `lite.log` says so, except where Lite
+    already runs the local provider with the preset's lines (the models and keys guide,
+    under Loom Lite, gives the rule). With `LOOM_ENV_FILE` naming another file or empty,
+    that first start writes nothing either: Lite exits, and `lite.log` gives the lines
+    to set in that file or in the application's environment.
     "off" leaves the preset out; a Lite already serving keeps its settings.
     Raises ValueError for any other `local_llm`, before anything starts; RuntimeError
     when the started Lite exits instead, with its log named; and TimeoutError past

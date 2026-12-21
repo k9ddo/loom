@@ -433,7 +433,13 @@ def test_a_repeated_start_with_loom_local_models_keeps_the_files_edits(
 
 
 @pytest.mark.parametrize(
-    "where", ["key in loom.env", "key in loom.env named from ~", "provider in shell"]
+    "where",
+    [
+        "key in loom.env",
+        "key in loom.env named from ~",
+        "key in a served directory's loom.env",
+        "provider in shell",
+    ],
 )
 def test_loom_local_models_writes_nothing_over_another_llm_and_says_so(
     monkeypatch: pytest.MonkeyPatch,
@@ -445,11 +451,16 @@ def test_loom_local_models_writes_nothing_over_another_llm_and_says_so(
     """A key in loom.env counts as the user's choice of its provider, so the variable
     writes nothing over it, also when LOOM_ENV_FILE names that file from `~`: fails when
     Lite reads the file at the unexpanded path, where it finds no key and writes the
-    preset. The note names the fix for a key the server does not choose from there."""
+    preset. The note names the fix for a key the server does not choose from there, and
+    on a served directory the LLM saved in Models & keys that the server runs instead."""
     data.mkdir()
+    served = where == "key in a served directory's loom.env"
+    if served:
+        (data / "metadata").mkdir()
     before = {
         "key in loom.env": "OPENAI_API_KEY=sk-mine\n",
         "key in loom.env named from ~": "ANTHROPIC_API_KEY=sk-ant\n",
+        "key in a served directory's loom.env": "OPENAI_API_KEY=sk-mine\n",
     }.get(where, "")
     (data / lite.SETTINGS_FILE).write_text(before)
     env = {"LOOM_LOCAL_MODELS": "ollama"}
@@ -474,14 +485,15 @@ def test_loom_local_models_writes_nothing_over_another_llm_and_says_so(
         ) in out
         return
     # The option alone, which every launcher of Lite takes.
-    provider = "openai" if where == "key in loom.env" else "anthropic"
+    provider = "anthropic" if where == "key in loom.env named from ~" else "openai"
     key = KEY_ENV_BY_PROVIDER[provider]
+    saved = " unless an LLM is saved in Models & keys" if served else ""
     assert (
         f"! LOOM_LOCAL_MODELS=ollama writes nothing: {key} in loom.env counts as choosing its "
-        "provider, but the server Lite starts chooses its provider before it reads that "
-        f"file's keys, so it runs the fake LLM (export {key}, or set "
-        f"LOOM_LLM_PROVIDER={provider} in loom.env; the `--local-llm ollama` option writes the "
-        "local-LLM preset over it)\n"
+        "provider, but the server Lite starts chooses its provider before it copies that "
+        f"file's keys into its environment, so it runs the fake LLM{saved} (export {key}, or "
+        f"set LOOM_LLM_PROVIDER={provider} in loom.env; the `--local-llm ollama` option writes "
+        "the local-LLM preset over it)\n"
     ) in out
 
 
@@ -759,31 +771,38 @@ def test_the_edit_replaces_and_names_the_value_the_server_reads_where_spellings_
     assert _served(server) == ("local", MODEL, local_llm_preset.LITE_BASE_URL)
 
 
-@pytest.mark.parametrize("named", [False, True])
+@pytest.mark.parametrize("where", ["loom.env", "named", "named from ~"])
 def test_a_key_only_in_the_settings_file_is_kept_and_the_note_names_a_fix_the_server_reads(
     monkeypatch: pytest.MonkeyPatch,
     data: Path,
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
-    named: bool,
+    where: str,
 ) -> None:
     """A provider's key only in the settings file Lite reads, its own loom.env or the file
-    LOOM_ENV_FILE names, counts as the user's choice of its provider, so
+    LOOM_ENV_FILE names (also from `~`), counts as the user's choice of its provider, so
     LOOM_LOCAL_MODELS=ollama writes nothing over it; but the server Lite starts chooses
-    its provider before it reads the file's keys and runs the fake LLM, so the note says
-    so and names the fixes, each of which the server reads: LOOM_LLM_PROVIDER in that
-    file, or the key exported. Fails when the note says the file chooses an LLM for such
-    a key, or names a fix the server does not read."""
+    its provider before it copies the file's keys into its environment and runs the fake
+    LLM, so the note says so and names the fixes, each of which the server reads:
+    LOOM_LLM_PROVIDER in that file, or the key exported. Fails when the note says the
+    file chooses an LLM for such a key, names a fix the server does not read, or when the
+    server gets a `~` LOOM_ENV_FILE unexpanded, whose dotenv copy then finds no key."""
     data.mkdir()
     own = data / lite.SETTINGS_FILE
+    named = where != "loom.env"
     file = tmp_path / "other.env" if named else own
     file.write_text("OPENAI_API_KEY=sk-file\n")
-    env = {"LOOM_LOCAL_MODELS": "ollama"} | ({"LOOM_ENV_FILE": str(file)} if named else {})
+    env = {"LOOM_LOCAL_MODELS": "ollama"}
+    if where == "named":
+        env["LOOM_ENV_FILE"] = str(file)
+    elif where == "named from ~":
+        env |= {"HOME": str(tmp_path), "USERPROFILE": str(tmp_path)}
+        env["LOOM_ENV_FILE"] = f"~/{file.name}"
     (_, server), _, code = _lite(monkeypatch, data, health=[None, _UP], env=env)
     assert code == 0 and file.read_text() == "OPENAI_API_KEY=sk-file\n"
-    shown = str(file) if named else lite.SETTINGS_FILE
+    shown = env.get("LOOM_ENV_FILE", lite.SETTINGS_FILE)
     after = (
-        f"; LOOM_ENV_FILE names {file}, and Lite writes the local-LLM preset only into {own}"
+        f"; LOOM_ENV_FILE names {shown}, and Lite writes the local-LLM preset only into {own}"
         if named
         else ""
     )
@@ -793,14 +812,14 @@ def test_a_key_only_in_the_settings_file_is_kept_and_the_note_names_a_fix_the_se
     assert (
         f"! LOOM_LOCAL_MODELS=ollama writes nothing: OPENAI_API_KEY in {shown} counts as "
         "choosing its provider, but the server Lite starts chooses its provider before it "
-        "reads that file's keys, so it runs the fake LLM (export OPENAI_API_KEY, or set "
-        f"LOOM_LLM_PROVIDER=openai in {shown}{option}){after}\n"
+        "copies that file's keys into its environment, so it runs the fake LLM (export "
+        f"OPENAI_API_KEY, or set LOOM_LLM_PROVIDER=openai in {shown}{option}){after}\n"
     ) in capsys.readouterr().out
     provider, _, _, fake = _loaded(server)
     assert (provider, fake) == ("fake", True)
     # Each fix the note names (the exported key on loom.env alone, since each server run
     # takes seconds): the server runs OpenAI on the key, and the note is the one for an LLM
-    # the server reads.
+    # the server reads, which a named file leaves to the LOOM_ENV_FILE sentence.
     plain = "the environment or loom.env chooses an LLM (the `--local-llm ollama` option"
     fixes = [("LOOM_LLM_PROVIDER=openai\n", {}), ("", {"OPENAI_API_KEY": "sk-file"})]
     for line, shell in fixes[: 1 if named else 2]:
@@ -1283,7 +1302,8 @@ def test_loom_env_file_naming_the_directorys_own_loom_env_is_as_if_unset(
     started, _, code = _lite(monkeypatch, data, health=[None, _UP], env=env, local_llm="ollama")
     assert code == 0 and len(started) == 2
     assert _settings_file(data) == LITE_PRESET
-    assert started[-1].env["LOOM_ENV_FILE"] == env["LOOM_ENV_FILE"]
+    # The server gets it with `~` expanded, the file Lite read, and as given otherwise.
+    assert started[-1].env["LOOM_ENV_FILE"] == str(Path(env["LOOM_ENV_FILE"]).expanduser())
     # The variable writes on a new directory.
     fresh = tmp_path / "variable"
     env = {"LOOM_ENV_FILE": named(fresh), "LOOM_LOCAL_MODELS": "ollama"}
