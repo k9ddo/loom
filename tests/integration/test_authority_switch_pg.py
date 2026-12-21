@@ -1,13 +1,14 @@
-"""`loom authority switch`'s copy of the stored answers, from a live ClickHouse into a
-Postgres database of the test's own: each column of an answer lands as
+"""`loom authority switch`'s copies, from a live ClickHouse into a Postgres database of the
+test's own (`server/cli/authority_switch.py`): each column of a stored answer lands as
 `idempotency._pg_store` leaves a done one, the roles a replay checks included, and the
-Postgres store's replay reads it back (`server/cli/authority_switch.py`,
-`_copy_idempotency`)."""
+Postgres store's replay reads it back (`_copy_idempotency`); each ended erasure of the
+ledger lands in the Postgres ledger's shape, completed or abandoned (`_copy_ledger`)."""
 
 from __future__ import annotations
 
 import json
 import os
+import uuid
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -126,3 +127,95 @@ async def test_the_switch_copies_every_column_of_a_stored_answer(ch: Any) -> Non
     assert hit.handler_checks == {"ops": "reader", "notes": "writer"}
     assert hit.row_namespace == "team"
     assert idempotency._done_hit(got[f"{org}-plain"]).handler_checks == {}
+
+
+async def test_the_switch_copies_each_ended_erasure_of_the_ledger(ch: Any) -> None:
+    """A completed and an abandoned request land with every column the Postgres ledger
+    holds; the saga's Postgres steps, the shared versions it erased and its key deletion
+    keep their defaults, since an erasure under the ClickHouse authority recorded none."""
+    import asyncpg
+
+    from server.erasure.domain.failure_reason import ABANDONED_REASON_PREFIX
+
+    org = unique_org("switch-ledger")
+    now = datetime.now(UTC).replace(tzinfo=None, microsecond=0)
+    done, gave_up = uuid.uuid4(), uuid.uuid4()
+    base = {
+        "org": org,
+        "requester": "human:ana",
+        "current_step": 0,
+        "failure_reason": "",
+        "requested_at": now - timedelta(hours=2),
+        "version": 1,
+    }
+    await ch.insert(
+        "loom.erasure_requests",
+        [
+            {
+                **base,
+                "id": done,
+                "scope_type": "namespace",
+                "scope_value": "team",
+                "urgency": "urgent",
+                "status": "completed",
+                "completed_at": now - timedelta(hours=1),
+                "purge": True,
+                "mirror_marked": True,
+            },
+            {
+                **base,
+                "id": gave_up,
+                "scope_type": "user",
+                "scope_value": "u-7",
+                "urgency": "normal",
+                "status": "failed",
+                "failure_reason": f"{ABANDONED_REASON_PREFIX}5): a step kept failing",
+                "completed_at": now - timedelta(minutes=30),
+                "purge": False,
+                "mirror_marked": False,
+            },
+        ],
+    )
+
+    async with own_database() as dsn:
+        conn = await asyncpg.connect(dsn)
+        try:
+            await pg.init_connection(conn)
+            await authority_switch._copy_ledger(ch, conn)
+            rows = await conn.fetch("SELECT * FROM loom.erasure_ledger WHERE org = $1", org)
+        finally:
+            await conn.close()
+
+    at = now.replace(tzinfo=UTC)
+    common = {
+        "org": org,
+        "requester": "human:ana",
+        "requested_at": at - timedelta(hours=2),
+        "pg_steps": [],
+        "shared_erased": {},
+        "keys_deleted": False,
+    }
+    assert {r["id"]: dict(r) for r in rows} == {
+        done: {
+            **common,
+            "id": done,
+            "scope_type": "namespace",
+            "scope_value": "team",
+            "purge": True,
+            "urgency": "urgent",
+            "completed_at": at - timedelta(hours=1),
+            "abandoned_at": None,
+            "mirror_marked": True,
+        },
+        gave_up: {
+            **common,
+            "id": gave_up,
+            "scope_type": "user",
+            "scope_value": "u-7",
+            "purge": False,
+            "urgency": "normal",
+            "completed_at": None,
+            "abandoned_at": at - timedelta(minutes=30),
+            "mirror_marked": False,
+        },
+    }
