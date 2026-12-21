@@ -412,9 +412,17 @@ async def test_head_reads_keep_to_the_rows_asked_under_statistics_of_a_quiet_que
     async def sent_alone(sql: str, *args: Any) -> str:
         return ""  # the drop's lock and key statements, which read no heads
 
+    async def drop_reads(sql: str, *args: Any) -> Any:
+        if "current_setting" in sql:
+            return "0"  # the lock bound the drop restores, which reads no heads
+        return await record(sql, *args)
+
     @contextlib.asynccontextmanager
     async def recording() -> AsyncIterator[Any]:
-        yield SimpleNamespace(fetchval=record, execute=sent_alone)
+        # The drop takes its lock in a savepoint (`transaction`), then deletes the head.
+        yield SimpleNamespace(
+            fetchval=drop_reads, execute=sent_alone, transaction=contextlib.nullcontext
+        )
 
     monkeypatch.setattr(pg, "fetch", record)
     monkeypatch.setattr(pg, "transaction", recording)

@@ -241,9 +241,10 @@ async def _erase_one(record: Deletion) -> bool:
     if record.final_sums is None:
         record.final_sums = await store.meter_totals(org)
     if pg.enabled():
-        # The org's content keys went in its batches: a rewrite of their partition that
-        # starts now holds none of them.
+        # The org's content keys and answer key went in its batches: a rewrite of their
+        # tables that starts now holds none of them.
         await key_rewrite.rewrite(org)
+        await key_rewrite.rewrite_answer_keys()
     await drop_instance_transfers(org, org)
     await org_scope.delete_objects(org)
     names = await store.org_namespaces(org)

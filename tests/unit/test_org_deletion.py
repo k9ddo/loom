@@ -601,6 +601,33 @@ async def test_a_failed_delete_counts_as_a_round_until_the_org_is_stuck(
     assert chs.deletes == [("loom.chunks", ["acme"])]  # later passes found it failing
 
 
+async def test_under_postgres_the_erase_rewrites_the_key_tables_after_the_batches(
+    job: tuple[_Store, _Tables], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The org's content keys and answer key went in its batches: its key partition and
+    the table of answer keys are rewritten, so no copy of them stays in a file."""
+    from server.erasure.store import key_rewrite
+
+    rewritten: list[str] = []
+
+    async def partition(org: str) -> None:
+        rewritten.append(f"partition of {org}")
+
+    async def answer_keys() -> None:
+        rewritten.append("answer keys")
+
+    async def no_outbox(org: str) -> int:
+        return 0
+
+    monkeypatch.setattr(org_scope, "outbox_pending", no_outbox)
+    monkeypatch.setattr(org_delete.pg, "enabled", lambda: True)
+    monkeypatch.setattr(key_rewrite, "rewrite", partition)
+    monkeypatch.setattr(key_rewrite, "rewrite_answer_keys", answer_keys)
+    record = Deletion(org="acme", stop_from=NOW, d_s=0.0, step="erase")
+    assert await org_delete._erase_one(record) and record.step == "delete"
+    assert rewritten == ["partition of acme", "answer keys"]
+
+
 async def test_on_a_cell_the_erase_waits_for_a_pending_audit_row_but_not_a_parked_one(
     job: tuple[_Store, _Tables], monkeypatch: pytest.MonkeyPatch
 ) -> None:

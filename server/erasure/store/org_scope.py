@@ -193,6 +193,7 @@ PG_ORG_BATCHES: tuple[Batch, ...] = (
     ),
     Batch("loom.idempotency", (("key_hash", "text"),)),
     Batch("loom.idempotency_fences", ()),
+    Batch("loom.answer_keys", ()),
     # A job's index rows go with it (ON DELETE CASCADE). A run in flight ends within the
     # stop wait: no claim takes a refused org's jobs.
     Batch("loom.jobs", (("id", "uuid"),)),

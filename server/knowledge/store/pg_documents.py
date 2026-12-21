@@ -39,11 +39,11 @@ from server.knowledge.domain.sealed_documents import (
     DROP_KEYS,
     ENCODED,
     LISTED,
-    key_ref,
     key_sql,
     open_document,
     open_listed,
     seal_document,
+    source_key_ref,
 )
 from server.knowledge.domain.serving import Serving
 from server.observability import pg_pipeline
@@ -252,10 +252,10 @@ async def commit(
                 raise HeadMoved(uri)
         # Under the namespace's document lock, which a deleter of keys holds alone:
         # Postgres makes each source's key, and the head and delivery are sealed under it.
-        keys = await content_keys.keys_for(conn, [key_ref(org, namespace, u) for u in uris])
+        keys = await content_keys.keys_for(conn, [source_key_ref(org, namespace, u) for u in uris])
         for row, plain in encoded:
             uri = str(row["source_uri"])
-            stored = seal_document(plain, keys[key_ref(org, namespace, uri)])
+            stored = seal_document(plain, keys[source_key_ref(org, namespace, uri)])
             revision, version = int(row.get("revision") or 0), int(row["version"])
             head = (
                 org,
@@ -521,16 +521,38 @@ async def serving(org: str, sources: Sequence[tuple[str, str]]) -> dict[tuple[st
     }
 
 
+async def _lock_alone_briefly(conn: Any, org: str, namespace: str) -> bool:
+    """The namespace's document lock alone, waited for `_DROP_LOCK_WAIT_MS` at most: while
+    it waits, the namespace's next commits wait behind it. False when it was not taken."""
+    import asyncpg
+
+    outer = await conn.fetchval("SELECT current_setting('lock_timeout')")
+    try:
+        async with conn.transaction():  # a savepoint, which a wait past the bound ends alone
+            await conn.execute(f"SET LOCAL lock_timeout = {_DROP_LOCK_WAIT_MS}")
+            await conn.execute(
+                f"SELECT pg_advisory_xact_lock({pg.KNOWLEDGE_LOCK_KEY})", org, namespace
+            )
+    except asyncpg.exceptions.LockNotAvailableError:
+        return False
+    await conn.execute("SELECT set_config('lock_timeout', $1, true)", outer)
+    return True
+
+
+# not a setting: how long a read waits to drop a head; a commit holds the lock shared for
+# milliseconds
+_DROP_LOCK_WAIT_MS = 100
+
+
 async def drop_unbacked(org: str, namespace: str, source_uri: str, version: int) -> None:
     """Delete the source's head at `version` when it owes ClickHouse nothing: a head
     whose published row ClickHouse no longer holds was erased by a build that keeps no
-    heads, and must neither serve nor hold back the source's next write. A read calls it,
-    so it only tries the namespace's document lock: held by a commit or an erasure, the
-    head stays for a later read to drop, and this read leaves it out all the same."""
+    heads, and must neither serve nor hold back the source's next write. It holds the
+    namespace's document lock alone, as it may delete the source's key (`DROP_KEYS`), and
+    a read calls it, so it waits for the lock only briefly: past that, the head stays for
+    a later read to drop, and this read leaves it out all the same."""
     async with pg.transaction() as conn:
-        if not await conn.fetchval(
-            f"SELECT pg_try_advisory_xact_lock({pg.KNOWLEDGE_LOCK_KEY})", org, namespace
-        ):
+        if not await _lock_alone_briefly(conn, org, namespace):
             return
         # `settled` is read from the source's deliveries, never a condition of their scan,
         # and the organization is bound through a scalar subquery, as in `heads`.

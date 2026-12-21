@@ -17,9 +17,9 @@ import base64
 import json
 from collections.abc import Mapping
 from typing import Any
-from uuid import UUID
 
 from server.core.seal import (
+    KeyRef,
     SealedTable,
     name_key_id,
     name_key_id_sql,
@@ -46,9 +46,14 @@ PREVIEW_BYTES = 220
 ENCODED = "$loom_base64"
 
 
-def key_ref(org: str, namespace: str, source_uri: str) -> tuple[str, str, UUID]:
+def source_key_ref(org: str, namespace: str, source_uri: str) -> KeyRef:
     """The key of a source's rows: its org, namespace and the id of its address."""
     return (org, namespace, name_key_id(source_uri))
+
+
+def key_ref(row: Any) -> KeyRef:
+    """The key of a stored head or delivery: its source's."""
+    return source_key_ref(str(row["org"]), str(row["namespace"]), str(row["source_uri"]))
 
 
 def key_sql(alias: str) -> str:
@@ -113,8 +118,8 @@ def open_listed(row: Mapping[str, Any], key: bytes | None) -> dict[str, Any]:
 
 
 # The key `k` of a source `p` (namespace, uri) of org $1 that no head or owed delivery
-# holds any more. A settled delivery is never opened without its head, which an owed
-# again one is copied from. A user's erasure leaves another user's rows of a source, and
+# holds any more. A settled delivery is opened only with its head: a delivery owed again
+# is copied from that head. A user's erasure leaves another user's rows of a source, and
 # the key they are sealed under.
 _UNHELD = (
     f"k.org = $1 AND k.namespace = p.namespace AND k.key_id = {name_key_id_sql('p.uri')} "
@@ -133,17 +138,13 @@ DROP_KEYS = f"DELETE FROM loom.content_keys k USING {_SOURCES} WHERE {_UNHELD}"
 UNHELD_KEYS = f"SELECT p.namespace, p.uri FROM {_SOURCES} JOIN loom.content_keys k ON {_UNHELD}"
 
 
-def _row_key(row: Any) -> tuple[str, str, UUID]:
-    return key_ref(str(row["org"]), str(row["namespace"]), str(row["source_uri"]))
-
-
 # The knowledge tables the boot seals, in key order as a commit locks heads.
 HEADS = SealedTable(
     table="knowledge_heads",
     key=(("org", "text"), ("namespace", "text"), ("source_uri", "text")),
     column="row",
     sealed_sql=row_sealed_sql("row"),
-    key_ref=_row_key,
+    key_ref=key_ref,
     seal=seal_document,
 )
 DELIVERIES = SealedTable(
@@ -151,6 +152,6 @@ DELIVERIES = SealedTable(
     key=(("org", "text"), ("namespace", "text"), ("source_uri", "text"), ("version", "bigint")),
     column="row",
     sealed_sql=row_sealed_sql("row"),
-    key_ref=_row_key,
+    key_ref=key_ref,
     seal=seal_document,
 )

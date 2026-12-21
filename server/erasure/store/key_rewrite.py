@@ -1,5 +1,6 @@
-"""The rewrite of an org's content key partition after an erasure deleted keys in it
-(storage-authority.md, "Content keys").
+"""The rewrite of an org's content key partition after an erasure deleted keys in it, and
+of the table of answer keys after an erasure deleted an org's (storage-authority.md,
+"Content keys").
 
 A deleted key stays in its partition's dead row until the partition is rewritten, and a
 key that can still be read opens the ciphertext the erasure left in freed pages and
@@ -7,7 +8,8 @@ backups. `rewrite` runs `pg_repack` on the partition, which copies the live rows
 file while writes go on, then swaps it in and drops the old file. Only a copy that
 starts after the delete committed leaves the key behind, so a caller waits for one:
 the erasures waiting on one partition share the first rewrite that starts after them all
-(`loom.content_key_rewrites`).
+(`loom.content_key_rewrites`). `rewrite_answer_keys` does the same for the table of
+answer keys.
 
 `pg_repack` takes the partition's exclusive lock three times: at its start, at its swap,
 and after the swap commits, to drop its log table and the old file. It gives up a lock it
@@ -82,6 +84,10 @@ _LEFT_BEHIND = (
 
 _FILENODE = "SELECT pg_relation_filenode($1::regclass)"
 
+# The part `loom.answer_keys` takes in `loom.content_key_rewrites` and in the rewrite's
+# lock, one past the key partitions' 0 to 63.
+_ANSWER_KEYS_PART = 64
+
 # Why this process's rewrites cannot run (`check_pg_repack`), '' when they can.
 _unusable = ""
 
@@ -92,49 +98,66 @@ async def rewrite(org: str) -> None:
     async with pg.dedicated(session_class="long") as conn:
         part = await conn.fetchval(_PARTITION, org)
         table = f"loom.content_keys_{part}"
-        asked = await conn.fetchval("SELECT clock_timestamp()")
-        # Tried, never waited on: a session waiting in pg_advisory_lock is a transaction
-        # the holder's pg_repack waits for before its swap, and neither would finish.
-        # Held until the session closes.
-        while True:
-            if await conn.fetchval("SELECT pg_try_advisory_lock($1, $2)", _LOCK_CLASS, part):
-                break
-            await asyncio.sleep(_LOCK_RETRY_S)
-        last = await conn.fetchval(
-            "SELECT started_at FROM loom.content_key_rewrites WHERE part = $1", part
-        )
-        if last is not None and last > asked:
-            return  # a rewrite that started after the ask finished meanwhile
-        oid = await conn.fetchval("SELECT $1::regclass::oid", table)
-        for attempt in range(1, _REPACK_RUNS + 1):
+        if await _rewrite(conn, table, part):
+            log.info("content keys: %s rewritten for an erasure of org %s", table, org)
+
+
+async def rewrite_answer_keys() -> None:
+    """Rewrite `loom.answer_keys` as `rewrite` does a key partition, so no answer key an
+    erasure deleted stays in its file. The table holds a row per org, so the copy is
+    short; `VACUUM FULL` would be shorter still, but it copies a deleted row that a
+    snapshot taken before the delete can still see."""
+    async with pg.dedicated(session_class="long") as conn:
+        if await _rewrite(conn, "loom.answer_keys", _ANSWER_KEYS_PART):
+            log.info("content keys: loom.answer_keys rewritten for an erasure")
+
+
+async def _rewrite(conn: Any, table: str, part: int) -> bool:
+    """Rewrite `table`, recorded as `part`, with a copy that starts after this call, or
+    wait for a caller's that does: True when this call ran it."""
+    asked = await conn.fetchval("SELECT clock_timestamp()")
+    # Tried, never waited on: a session waiting in pg_advisory_lock is a transaction
+    # the holder's pg_repack waits for before its swap, and neither would finish.
+    # Held until the session closes.
+    while True:
+        if await conn.fetchval("SELECT pg_try_advisory_lock($1, $2)", _LOCK_CLASS, part):
+            break
+        await asyncio.sleep(_LOCK_RETRY_S)
+    last = await conn.fetchval(
+        "SELECT started_at FROM loom.content_key_rewrites WHERE part = $1", part
+    )
+    if last is not None and last > asked:
+        return False  # a rewrite that started after the ask finished meanwhile
+    oid = await conn.fetchval("SELECT $1::regclass::oid", table)
+    for attempt in range(1, _REPACK_RUNS + 1):
+        await _drop_left_behind(conn, table, oid)
+        started = await conn.fetchval("SELECT clock_timestamp()")
+        before = await conn.fetchval(_FILENODE, table)
+        failure = await _pg_repack(table)
+        if await conn.fetchval(_FILENODE, table) != before:
+            # Swapped in. A run that then could not take its drop lock exits 1, and its
+            # copy table holds the old file, the erased keys' dead rows with it. The
+            # swap dropped the trigger, so this drop needs no lock on the table.
             await _drop_left_behind(conn, table, oid)
-            started = await conn.fetchval("SELECT clock_timestamp()")
-            before = await conn.fetchval(_FILENODE, table)
-            failure = await _pg_repack(table)
-            if await conn.fetchval(_FILENODE, table) != before:
-                # Swapped in. A run that then could not take its drop lock exits 1, and its
-                # copy table holds the old file, the erased keys' dead rows with it. The
-                # swap dropped the trigger, so this drop needs no lock on the partition.
+            break
+        failure = failure or "pg_repack could not lock the table at its start"
+        log.warning("content keys: try %d to rewrite %s failed: %s", attempt, table, failure)
+        if attempt == _REPACK_RUNS:
+            failed = RuntimeError(f"{table} was not rewritten in {attempt} tries: {failure}")
+            # What the last run left goes now, not at the table's next rewrite.
+            try:
                 await _drop_left_behind(conn, table, oid)
-                break
-            failure = failure or "pg_repack could not lock the table at its start"
-            log.warning("content keys: try %d to rewrite %s failed: %s", attempt, table, failure)
-            if attempt == _REPACK_RUNS:
-                failed = RuntimeError(f"{table} was not rewritten in {attempt} tries: {failure}")
-                # What the last run left goes now, not at the partition's next rewrite.
-                try:
-                    await _drop_left_behind(conn, table, oid)
-                except Exception as e:  # the step fails with why the rewrite did
-                    raise failed from e
-                raise failed
-            await asyncio.sleep(random.uniform(*_REPACK_PAUSE_S))
-        await conn.execute(
-            "INSERT INTO loom.content_key_rewrites (part, started_at) VALUES ($1, $2) "
-            "ON CONFLICT (part) DO UPDATE SET started_at = EXCLUDED.started_at",
-            part,
-            started,
-        )
-    log.info("content keys: %s rewritten for an erasure of org %s", table, org)
+            except Exception as e:  # the step fails with why the rewrite did
+                raise failed from e
+            raise failed
+        await asyncio.sleep(random.uniform(*_REPACK_PAUSE_S))
+    await conn.execute(
+        "INSERT INTO loom.content_key_rewrites (part, started_at) VALUES ($1, $2) "
+        "ON CONFLICT (part) DO UPDATE SET started_at = EXCLUDED.started_at",
+        part,
+        started,
+    )
+    return True
 
 
 async def _drop_left_behind(conn: Any, table: str, oid: int) -> None:

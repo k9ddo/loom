@@ -535,12 +535,9 @@ async def admin(dsn: str) -> AsyncIterator[Any]:
         await session.close()
 
 
-@pytest.fixture
-async def repacking(admin: Any, dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
+async def allow_repack(admin: Any, dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
     """`pg_repack` against the test's database as its owner, which is no superuser, with
-    the grants postgres.md names, and the rewrite's session on it."""
-    import asyncpg
-
+    the grants postgres.md names."""
     from server.settings import settings
 
     role = await admin.fetchval(
@@ -550,6 +547,14 @@ async def repacking(admin: Any, dsn: str, monkeypatch: pytest.MonkeyPatch) -> No
     await admin.execute(f'GRANT USAGE, CREATE ON SCHEMA repack TO "{role}"')
     await admin.execute(f'GRANT SELECT ON ALL TABLES IN SCHEMA repack TO "{role}"')
     monkeypatch.setattr(settings, "pg_dsn", dsn)
+
+
+@pytest.fixture
+async def repacking(admin: Any, dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """`allow_repack`, and the rewrite's session on the test's database."""
+    import asyncpg
+
+    await allow_repack(admin, dsn, monkeypatch)
 
     @contextlib.asynccontextmanager
     async def dedicated(**_kw: Any) -> AsyncIterator[Any]:

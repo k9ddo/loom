@@ -11,10 +11,10 @@ A build before content keys stored every row plain, and so does the copy of a Cl
 deployment into Postgres (`loom authority migrate`). A boot that finds no mark in
 `loom.content_seal` seals them, under a session advisory lock so that processes booting
 together seal once: it walks each table whose writer seals in key order, a page of rows
-a transaction, seals each plain row under its content id's key, then rewrites the tables
-(`VACUUM FULL`), so that no plain copy an update left in a freed page stays, and sets the
-mark. A boot cut short walks again from the first row and skips the sealed ones. A boot
-that finds no mark follows a full stop (upgrades.md) or the authority switch
+a transaction, seals each plain row under its key, then rewrites the tables
+(`VACUUM FULL`), so that no plain copy an update left in a freed page stays, and sets
+the mark. A boot cut short walks again from the first row and skips the sealed ones. A
+boot that finds no mark follows a full stop (upgrades.md) or the authority switch
 (authority-migration.md), and every booting process waits on the lock before it serves,
 so the rewrite's exclusive lock holds back no request.
 """
@@ -94,7 +94,7 @@ def _names(sealed: SealedTable) -> list[str]:
 
 
 def _page(sealed: SealedTable, after: tuple[Any, ...] | None) -> str:
-    """The statement reading the keys of up to `limit` rows (its last parameter) of
+    """The statement reading the keys of up to the statement's last parameter of rows of
     `sealed` after `after` (None: from its first row), in key order, each with its stored
     `size`. `pg_column_size` reads a large value's TOAST pointer, not the value, so the
     statement reads no document."""
@@ -160,7 +160,8 @@ async def seal_plain(
         return 0, None
     rows = await conn.fetch(_plain_rows(sealed), *[[r[c] for r in page] for c in names])
     if rows:
-        keys = await keys_for(conn, [sealed.key_ref(r) for r in rows])
+        make = sealed.keys_for or keys_for
+        keys = await make(conn, [sealed.key_ref(r) for r in rows])
         values = [sealed.seal(r[sealed.column], keys[sealed.key_ref(r)]) for r in rows]
         await conn.execute(_update(sealed), *[[r[c] for r in rows] for c in names], values)
     return len(rows), tuple(page[-1][c] for c in names)

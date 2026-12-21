@@ -225,31 +225,17 @@ async def test_a_sweep_whose_position_is_unknown_waits_for_its_next_rescan(
 
 def _connection(monkeypatch: pytest.MonkeyPatch, error: BaseException) -> list[Any]:
     """`pg.connection` whose deletes from the head (`after` None) raise `error` as the
-    driver would; it reaches the sweep through pg.transaction's mapping. A delete from
-    the cursor deletes nothing."""
+    driver would; it reaches the sweep through pg.fetch's mapping."""
     seen: list[Any] = []
 
-    class _Transaction:
-        async def start(self) -> None: ...
-
-        async def commit(self) -> None: ...
-
-        async def rollback(self) -> None: ...
-
     class _Conn:
-        def transaction(self) -> _Transaction:
-            return _Transaction()
-
-        def is_closed(self) -> bool:
-            return False
-
         async def fetch(self, sql: str, *args: Any) -> list[Any]:
             seen.append((sql, args))
             if "DELETE" not in sql:
                 return [(0.0,)]
             if args[1] is None:
                 raise error
-            return []
+            return [(0, None)]
 
     @asynccontextmanager
     async def connection() -> AsyncIterator[_Conn]:
@@ -650,6 +636,7 @@ def _fetchrow(monkeypatch: pytest.MonkeyPatch, answer: Any) -> list[tuple[str, t
 @pytest.mark.parametrize(
     ("call", "key"),
     [
+        (lambda after: idempotency.sweep_expired(50, after), "expires_at"),
         (lambda after: pg_memory.sweep_erasure_evidence(50, after), "erased_at"),
         (lambda after: pg_memory.sweep_settled(50, after), "lease_until"),
         (lambda after: pg_documents.sweep_erasure_evidence(50, after), "erased_at"),
@@ -668,40 +655,6 @@ async def test_each_sweep_returns_its_count_and_largest_key_and_binds_after(
     assert f"{key} >= coalesce(" in sql and "FOR UPDATE SKIP LOCKED" in sql
     assert f"ORDER BY {key} LIMIT" in sql
     assert None in first and T0 in second and 50 in first
-
-
-async def test_the_key_sweep_deletes_its_answers_keys_in_a_statement_after_them(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """A row lock the sweep's delete waited for may have been a store's: only a later
-    statement of its transaction sees the key that store made."""
-    from server.core.seal import name_key_id
-
-    sent: list[tuple[str, tuple[Any, ...]]] = []
-
-    class _Conn:
-        async def fetch(self, sql: str, *args: Any) -> list[dict[str, Any]]:
-            sent.append((sql, args))
-            return [
-                {"org": "o", "key_hash": "k1", "expires_at": T0 - timedelta(seconds=1)},
-                {"org": "p", "key_hash": "k2", "expires_at": T0},
-            ]
-
-        async def execute(self, sql: str, *args: Any) -> str:
-            sent.append((sql, args))
-            return "DELETE 2"
-
-    @asynccontextmanager
-    async def transaction() -> AsyncIterator[_Conn]:
-        yield _Conn()
-
-    monkeypatch.setattr(pg, "transaction", transaction)
-    assert await idempotency.sweep_expired(50, T0) == (2, T0)
-    (rows, rows_args), (keys, keys_args) = sent
-    assert "expires_at >= coalesce(" in rows and "FOR UPDATE SKIP LOCKED" in rows
-    assert "ORDER BY expires_at LIMIT" in rows and rows_args == (50, T0)
-    assert keys == idempotency._DROP_ANSWER_KEYS
-    assert keys_args == (["o", "p"], [name_key_id("k1"), name_key_id("k2")])
 
 
 async def test_erasure_evidence_is_swept_after_its_hours(monkeypatch: pytest.MonkeyPatch) -> None:

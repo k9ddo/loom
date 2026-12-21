@@ -9,6 +9,7 @@ from typing import Any
 
 from server.core import pg
 from server.core.ch import get_client, set_query_tag
+from server.core.seal import SEALED
 from server.knowledge.domain.live_chunks import live_chunk_sql
 from server.knowledge.domain.sealed_documents import (
     ENCODED,
@@ -376,7 +377,8 @@ async def contents(
 ) -> DocumentRow | None:
     if pg.enabled():
         saved = await pg.fetchrow(
-            f"SELECT h.row, {key_sql('h')} AS content_key FROM loom.knowledge_heads h "
+            f"SELECT h.row, CASE WHEN h.row ? '{SEALED}' THEN {key_sql('h')} END "
+            "AS content_key FROM loom.knowledge_heads h "
             "WHERE h.org = $1 AND h.namespace = $2 AND h.source_uri = $3 "
             "AND NOT h.deleted AND h.row ->> 'version' = $4 AND h.revision = $5 "
             "AND h.row ->> 'revision' = $6 LIMIT 1",

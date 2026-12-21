@@ -203,42 +203,18 @@ class _Explained:
     indexes: set[str]
 
 
-class _Explaining:
-    """A transaction's connection that has each statement it fetches explained first."""
-
-    def __init__(self, conn: Any, explained: Any) -> None:
-        self._conn, self._explained = conn, explained
-
-    async def fetch(self, sql: str, *args: Any) -> Any:
-        await self._explained(sql, args)
-        return await self._conn.fetch(sql, *args)
-
-    def __getattr__(self, name: str) -> Any:
-        return getattr(self._conn, name)
-
-
 def _explain_idempotency_reads(monkeypatch: pytest.MonkeyPatch, admin: Any) -> list[_Explained]:
-    """Each statement on loom.idempotency the server sends (`expired_age`, and the row
-    delete of `idempotency.sweep_expired`), first run under EXPLAIN (ANALYZE, BUFFERS) on
-    `admin`."""
+    """Each statement on loom.idempotency the server sends (`idempotency.sweep_expired`,
+    `expired_age`), first run under EXPLAIN (ANALYZE, BUFFERS) on `admin`."""
     seen: list[_Explained] = []
-    real_fetchrow, real_transaction = pg.fetchrow, pg.transaction
-
-    async def explained(sql: str, args: tuple[Any, ...]) -> None:
-        if "FROM loom.idempotency" in sql:
-            seen.append(_Explained(sql, args, *await _explain(admin, sql, *args)))
+    real = pg.fetchrow
 
     async def fetchrow(sql: str, *args: Any) -> Any:
-        await explained(sql, args)
-        return await real_fetchrow(sql, *args)
-
-    @contextlib.asynccontextmanager
-    async def transaction() -> AsyncIterator[_Explaining]:
-        async with real_transaction() as conn:
-            yield _Explaining(conn, explained)
+        if "FROM loom.idempotency" in sql:
+            seen.append(_Explained(sql, args, *await _explain(admin, sql, *args)))
+        return await real(sql, *args)
 
     monkeypatch.setattr(pg, "fetchrow", fetchrow)
-    monkeypatch.setattr(pg, "transaction", transaction)
     return seen
 
 

@@ -696,7 +696,7 @@ PG_ONLY_STEPS = frozenset(
 
 # The steps whose transactions delete content keys: `content_keys.rewrite` follows every
 # one, and runs again whenever one does.
-KEY_DELETING_STEPS = frozenset({"pg_memory.delete", "pg_knowledge.delete", "idempotency.delete"})
+KEY_DELETING_STEPS = frozenset({"pg_memory.delete", "pg_knowledge.delete"})
 
 # The steps only a Postgres-authority saga runs: those, the capture of what the
 # deliveries `pg_memory.delete` removed landed, and the revocation of the worker

@@ -318,6 +318,7 @@ _PG_TABLES = (
     "loom.erased_documents",
     "loom.audit_outbox",
     "loom.idempotency_fences",
+    "loom.answer_keys",
 )
 
 

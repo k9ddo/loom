@@ -34,7 +34,8 @@ metadata (`_PG_WORKER_METADATA`) and the content keys of the sources it leaves n
 or owed delivery of, under the namespaces' document lock, keeps the document ids of
 every version of the scope's documents as evidence that refuses a write built from them
 (`loom.erased_documents`), and waits out the removed deliveries' publishers. The replay
-answers' step deletes each answer's content key with it.
+answers' step deletes the org's answer key with its fence, then rewrites the table of
+answer keys.
 """
 
 from __future__ import annotations
@@ -46,7 +47,6 @@ from typing import Any
 from uuid import UUID
 
 from server.core import jobs, org_quota, pg, usage_counts
-from server.core.idempotency import drop_org_answer_keys
 from server.erasure.store import key_rewrite
 from server.knowledge.domain.sealed_documents import DROP_KEYS, UNHELD_KEYS
 from server.knowledge.domain.suites import PG_TABLES
@@ -863,7 +863,9 @@ async def delete_pg_idempotency(org: str) -> int:
     column names the namespace or the end user). A claim a request in flight holds is
     fenced instead, its token advanced and its lease ended: that request's commit no
     longer matches it and is refused (`pg_memory.IdempotencyFenced`), so no answer
-    it built from erased rows is stored, and a retry takes the claim over above it."""
+    it built from erased rows is stored, and a retry takes the claim over above it. The
+    org's answer key goes with the fence, and the table of answer keys is rewritten last,
+    so no copy of an answer this step deletes can be opened."""
     if not pg.enabled() or pg.unstorable(org):
         return 0
     # Alone under the org's claim lock for the fence only: every claim is fenced here or
@@ -882,17 +884,19 @@ async def delete_pg_idempotency(org: str) -> int:
             "RETURNING fenced_at",
             org,
         )
-    # Its own connection, with no statement timeout: an org keeps a day of keys. The
-    # answers' content keys go in the same transaction, after them.
-    async with pg.dedicated(session_class="long") as conn, conn.transaction():
+        # Every answer stored before the fence is sealed under this key: a store holds the
+        # lock shared. A store after it stores only a claim made after it, under a new key.
+        await conn.execute("DELETE FROM loom.answer_keys WHERE org = $1", org)
+    # Its own connection, with no statement timeout: an org keeps a day of keys.
+    async with pg.dedicated(session_class="long") as conn:
         n = await conn.fetchval(
             "WITH gone AS (DELETE FROM loom.idempotency WHERE org = $1 AND state <> 'running' "
             "AND created_at <= $2 RETURNING 1) SELECT count(*) FROM gone",
             org,
             fenced_at,
         )
-        if await drop_org_answer_keys(conn, org):
-            await _mark_keys_deleted(conn, org)
+    # Every time, as a run cut off after the fence left the key in the table's file.
+    await key_rewrite.rewrite_answer_keys()
     return int(n or 0)
 
 
@@ -1038,7 +1042,12 @@ PG_NO_MEMORY_CONTENT: dict[str, str] = {
         "no content; deleted with the last row of its memory (`_erase_page`) and with the org."
     ),
     "loom.content_key_rewrites": (
-        "when each content key partition was last rewritten; no content; erasure deletes none."
+        "when each content key partition and the table of answer keys was last rewritten; no "
+        "content; erasure deletes none."
+    ),
+    "loom.answer_keys": (
+        "the key an org's replay answers are sealed under, one per org; no content; deleted "
+        "by the fence of `idempotency.delete`, which then rewrites the table, and with the org."
     ),
     "loom.content_seal": "whether a boot sealed the rows stored plain; no tenant data.",
     "loom.pg_migrations": "the migration ledger; no tenant data.",

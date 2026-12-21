@@ -3,7 +3,8 @@
 
 A sealed row keeps its metadata plain and holds the fields it seals as one ciphertext in
 `enc`; a row with no `enc` is plain. The key is a row of `loom.content_keys`
-(`server/core/content_keys.py`). Pure: no I/O.
+(`server/core/content_keys.py`), or for a replay answer its org's row of
+`loom.answer_keys` (`server/core/idempotency.py`). Pure: no I/O.
 """
 
 from __future__ import annotations
@@ -13,7 +14,7 @@ import hashlib
 import json
 import os
 import zlib
-from collections.abc import Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from typing import Any
 from uuid import UUID
@@ -64,8 +65,8 @@ def open_fields(row: Mapping[str, Any], key: bytes | None) -> dict[str, Any]:
 
 
 def name_key_id(name: str) -> UUID:
-    """The content key id of the content stored under `name` (a document's source address,
-    a replay answer's key): the first 16 bytes of its UTF-8 SHA-256."""
+    """The content key id of the content stored under `name` (a document's source
+    address): the first 16 bytes of its UTF-8 SHA-256."""
     return UUID(hashlib.sha256(name.encode()).hexdigest()[:32])
 
 
@@ -87,12 +88,16 @@ class SealedTable:
     column: str
     # Whether a row's `column` is sealed, in SQL.
     sealed_sql: str
-    # A row's content key, from its key and `extra` columns.
-    key_ref: Callable[[Any], KeyRef]
+    # A row's content key, from its key and `extra` columns: a `KeyRef` unless `keys_for`
+    # names keys another way.
+    key_ref: Callable[[Any], Any]
     # A stored value sealed under its key.
     seal: Callable[[Any, bytes], Any]
     # The columns `key_ref` reads beside the key.
     extra: tuple[str, ...] = ()
+    # The key of each of the refs given, made where missing, in the caller's transaction
+    # (None: `loom.content_keys`, through `content_keys.keys_for`).
+    keys_for: Callable[[Any, list[Any]], Awaitable[Mapping[Any, bytes]]] | None = None
 
 
 def row_sealed_sql(column: str) -> str:

@@ -199,9 +199,10 @@ that moves it.
 | `loom.memory_journal_floor`             | `(org, namespace)`                                         | the highest seq of a dropped journal partition; empty while none with rows is dropped                                                                                                                                                                                                                                                                                                   |
 | `loom.memory_vector_stage`              | `(org, namespace, memory_id, version)`                     | UNLOGGED: a writer's vectors for one version until a send publishes them; written by no build yet                                                                                                                                                                                                                                                                                       |
 | `loom.memory_redactions`                | `(org, memory_id, version)`                                | each redaction applied to ClickHouse history, with the redacted version's identity; written by no build yet                                                                                                                                                                                                                                                                             |
-| `loom.content_keys`                     | `(org, namespace, key_id)`                                 | the random 32-byte key the sealed rows of a memory or a knowledge source in its namespace, or of a replay answer, are encrypted under, made by Postgres in the transaction that first writes them, hash-partitioned by `org` into 64 ([content keys](#content-keys))                                                                                                                    |
-| `loom.content_key_rewrites`             | `part`                                                     | when each key partition's last rewrite began, recorded once it finished, so erasures waiting on a partition share one ([content keys](#content-keys))                                                                                                                                                                                                                                   |
+| `loom.content_keys`                     | `(org, namespace, key_id)`                                 | the random 32-byte key the sealed rows of a memory or a knowledge source in its namespace are encrypted under, made by Postgres in the transaction that first writes them, hash-partitioned by `org` into 64 ([content keys](#content-keys))                                                                                                                                            |
+| `loom.content_key_rewrites`             | `part`                                                     | when the last rewrite of each key partition began, and of `loom.answer_keys` as part 64, recorded once it finished, so erasures waiting on one table share a rewrite ([content keys](#content-keys))                                                                                                                                                                                    |
 | `loom.content_seal`                     | singleton                                                  | set once a boot sealed every row stored plain ([content keys](#content-keys))                                                                                                                                                                                                                                                                                                           |
+| `loom.answer_keys`                      | `org`                                                      | the random 32-byte key the org's replay answers are sealed under, made by Postgres in the transaction that first stores one, deleted by an erasure's fence ([content keys](#content-keys))                                                                                                                                                                                              |
 | `loom.memory_usage_counters`            | `(org, namespace, memory_id)`                              | the usage fold's `evidence_count`, `recall_count` and `last_recalled_at` of a memory, each only raised ([usage counters](#usage-counters))                                                                                                                                                                                                                                              |
 | `loom.namespace_write_stamps`           | `(org, namespace)`                                         | when the namespace last received ClickHouse rows, on the Postgres clock, only raised ([search](#search))                                                                                                                                                                                                                                                                                |
 | `loom.idempotency`                      | `(org, key_hash)`                                          | an op's request digest, its state (`running`, `committed`, `done`), the revisions it committed, its answer, a lease and its token                                                                                                                                                                                                                                                       |
@@ -484,59 +485,48 @@ as it clears the fields. The delivery claim opens a row before its ClickHouse in
 ClickHouse rows stay plain.
 
 An erasure page deletes, in its transaction and after its rows, the key of each of its
-memories that no head or revision still holds ([erasure](#erasure)): a user's page
-leaves the rows of a memory's other identities, and their key with them. The deleted key
-stays in its partition's dead row until the partition is rewritten, so the saga's
+memories that no head or revision still holds ([erasure](#erasure)): a user's page leaves
+the rows of a memory's other identities, and their key with them. The deleted key stays in
+its partition's dead row until the partition is rewritten, so the saga's
 `content_keys.rewrite` step, after every step that deletes keys, rewrites the org's
-partition with `pg_repack` (`server/erasure/store/key_rewrite.py`). A page that deleted
-a key marks the saga's ledger row in its transaction (`keys_deleted`), and a saga that
-deleted none, such as a repository's removal or a user with no Postgres row, rewrites
-nothing; one whose ledger row is missing rewrites. The replay answers' step deletes every
-answer its org stored within their retention (a day), each with its key (below), so in an
-org that made an idempotent request that day nearly every erasure rewrites the partition, at
-the stall described next per rewrite. `pg_repack` copies the live rows to a new file while
-writes go on and takes the partition's exclusive lock three times: at its start to put its
-trigger on the partition, at the end to swap the files in and drop the trigger, and after
-the swap commits to drop its log table and the old file. A key read selects from every
-partition (the key's org comes from the row it is read beside, so the planner prunes none),
-so while any of these lock requests waits, memory reads in every org of the cell wait behind
-it. `pg_repack` never cancels a session that holds the partition (`--no-kill-backend`) and
-asks for each lock for 1 to 2 s (`--wait-timeout=1`, which it counts in whole seconds), in
-requests of up to a second each. A lock it gives up at its start ends the run with exit 0
-and nothing changed. One it gives up at the swap or the drop is asked for twice more, by its
-cleanup and at its exit, so reads wait through three such asks, and the run exits 1 with
-what it made left on the partition: its trigger and tables at the swap, its tables at the
-drop, where its copy table holds the old file. The step compares the partition's file before
-and after each run, whatever its exit code. A changed file means the rewrite ran: the swap
-dropped the trigger, so nothing on the partition writes to what the run left, and the step
-drops it without the partition's lock (three tries of a second each), failing if it cannot,
-as the old file still holds the erased keys. Unchanged, the step drops what the run left,
-its trigger under the partition's exclusive lock, and runs `pg_repack` again, up to three
-runs one to four seconds apart, before it fails and the saga runs it again. What it could
-not drop waits for the partition's next rewrite. Only a copy that starts after the delete
-committed leaves the key out: the erasures waiting on one partition take turns under a
-session advisory lock, which each tries again every half second rather than waits for, since
-a session waiting for it would hold a transaction open that the holder's `pg_repack` waits
-on before its swap. One whose ask came before the start of the last finished rewrite
-(`loom.content_key_rewrites`) is served by it, so they share one. A rewrite cut off is
-interrupted and waited for, as only an interrupt makes `pg_repack` drop its trigger and
-tables; a run killed outright leaves them, copying every key a commit inserts, and the next
-rewrite drops them before it starts (a trigger under the partition's lock), or fails while
-that run still holds `pg_repack`'s own lock on the partition. The step marks itself in the
-ledger row (`PG_ONLY_STEPS`), so a restore to a point before it runs it again, and a census
-that reopens a step that deletes keys reopens it too. An org's deletion deletes its keys
-after every table a sealed row lives in, then rewrites the partition. The ciphertext left in
-freed pages, the WAL and base backups is unreadable once the rewrite has run and the base
-backups and WAL archived before it have expired.
-
-What the rewrites cost a cell is its rate of erasures that delete a key times the read stall
-of one rewrite, the time reads wait behind its lock requests. Replay-answer keys share
-`loom.content_keys` while, measured with `pg_repack` 1.5.3 on managed Postgres against a key
-partition of at least 1 GB, no lock request waits over 200 ms and that product stays under
-36 s in a cell's busiest hour. That is a hundredth of the hour, so fewer than one read in a
-hundred waits behind a rewrite and the wait stays out of the read p99; at 200 ms for each of
-a rewrite's three lock requests, the bar admits about 60 such erasures an hour. Past it,
-replay-answer keys need a table of their own, whose rewrite holds back only replays.
+partition with `pg_repack` (`server/erasure/store/key_rewrite.py`). A page that deleted a
+key marks the saga's ledger row in its transaction (`keys_deleted`), and a saga that deleted
+none, such as a repository's removal or a user with no Postgres row, rewrites nothing; one
+whose ledger row is missing rewrites. Replay answers keep their keys in a table of their own
+(below), so deleting them rewrites no key partition. `pg_repack` copies the live rows to a
+new file while writes go on and takes the partition's exclusive lock three times: at its
+start to put its trigger on the partition, at the end to swap the files in and drop the
+trigger, and after the swap commits to drop its log table and the old file. A key read
+selects from every partition (the key's org comes from the row it is read beside, so the
+planner prunes none), so while any of these lock requests waits, memory reads in every org
+of the cell wait behind it. `pg_repack` never cancels a session that holds the partition
+(`--no-kill-backend`) and asks for each lock for 1 to 2 s (`--wait-timeout=1`, which it
+counts in whole seconds), in requests of up to a second each. A lock it gives up at its
+start ends the run with exit 0 and nothing changed. One it gives up at the swap or the drop
+is asked for twice more, by its cleanup and at its exit, so reads wait through three such
+asks, and the run exits 1 with what it made left on the partition: its trigger and tables at
+the swap, its tables at the drop, where its copy table holds the old file. The step compares
+the partition's file before and after each run, whatever its exit code. A changed file means
+the rewrite ran: the swap dropped the trigger, so nothing on the partition writes to what
+the run left, and the step drops it without the partition's lock (three tries of a second
+each), failing if it cannot, as the old file still holds the erased keys. Unchanged, the
+step drops what the run left, its trigger under the partition's exclusive lock, and runs
+`pg_repack` again, up to three runs one to four seconds apart, before it fails and the saga
+runs it again. What it could not drop waits for the partition's next rewrite. Only a copy
+that starts after the delete committed leaves the key out: the erasures waiting on one
+partition take turns under a session advisory lock, which each tries again every half second
+rather than waits for, since a session waiting for it would hold a transaction open that the
+holder's `pg_repack` waits on before its swap. One whose ask came before the start of the
+last finished rewrite (`loom.content_key_rewrites`) is served by it, so they share one. A
+rewrite cut off is interrupted and waited for, as only an interrupt makes `pg_repack` drop
+its trigger and tables; a run killed outright leaves them, copying every key a commit
+inserts, and the next rewrite drops them before it starts (a trigger under the partition's
+lock), or fails while that run still holds `pg_repack`'s own lock on the partition. The step
+marks itself in the ledger row (`PG_ONLY_STEPS`), so a restore to a point before it runs it
+again, and a census that reopens a step that deletes keys reopens it too. An org's deletion
+deletes its keys after every table a sealed row lives in, then rewrites the partition. The
+ciphertext left in freed pages, the WAL and base backups is unreadable once the rewrite has
+run and the base backups and WAL archived before it have expired.
 
 A knowledge document's head and delivery rows hold its text sealed the same way
 (`server/knowledge/domain/sealed_documents.py`): `content` and `description` go in `enc`,
@@ -555,15 +545,19 @@ publish, so one that cannot be opened fails alone. Whatever deletes a source's l
 owed delivery deletes the source's key in its transaction, holding the namespace's document
 lock alone, so no commit is between making a key and committing the rows sealed under it:
 the erasure step, a writer taking a commit back (`pg_documents.drop_version`) and the drop
-of a head ClickHouse no longer backs. That drop runs from a read, so it only tries the lock
-and, while a commit or an erasure holds it, leaves the head for a later read to drop; the
-read leaves the head out either way. A settled delivery, which no reader opens without its
-head, keeps no key. A head taken back while an older delivery is owed leaves the key to that
-delivery, and once it is published ClickHouse alone holds the source: the erasure step also
-deletes the keys of the sources ClickHouse holds in its scope that Postgres holds no row of.
-A user's scope locks only the namespaces it holds Postgres rows in, so it reads which of
-those sources have such a key first and locks each namespace that holds one before it
-deletes the key.
+of a head ClickHouse no longer backs. That drop runs from a read, so it waits for the lock
+100 ms at most, the namespace's next commits waiting behind it meanwhile; past that it
+leaves the head for a later read to drop, and the read leaves the head out either way. The
+head's row lock alone would not keep a commit out: a first commit of the source, which found
+no head to lock, may hold the key of a head another first commit wrote since, and once the
+drop deletes that head and its key, the first commit's insert of its head no longer
+conflicts and commits rows sealed under a deleted key. A settled delivery, which no reader
+opens without its head, keeps no key. A head taken back while an older delivery is owed
+leaves the key to that delivery, and once it is published ClickHouse alone holds the source:
+the erasure step also deletes the keys of the sources ClickHouse holds in its scope that
+Postgres holds no row of. A user's scope locks only the namespaces it holds Postgres rows
+in, so it reads which of those sources have such a key first and locks each namespace that
+holds one before it deletes the key.
 
 The key is the source's, whoever wrote each version, so a user's erasure leaves it while
 another user's head or owed delivery of the source holds it, as a memory's leaves the rows
@@ -574,18 +568,22 @@ plain until it expires, 30 days after its last update; an erasure deletes the jo
 bytes stay in freed pages, the WAL and base backups as a plain row's do, outside the bound
 above.
 
-A replay answer (`loom.idempotency`) is stored sealed in `response_body` under a key of its
-own, in no namespace, whose `key_id` is the SHA-256 prefix of the row's key hash
-(`server/core/idempotency.py`). The store makes the key in the transaction that stores the
-answer, and a store whose claim moved on stores nothing and takes the key back with its
-rollback. A replay reads the key in a statement after the row's, as its row lock may have
-waited on the store that made it. Whatever deletes answers deletes their keys in its
-transaction, in a statement after the rows' delete, for the same reason: that delete may
-have waited on a store's row lock and then deleted the answer the store committed, whose key
-only a later snapshot holds. The expiry sweep and an expired key's takeover delete the keys
-of the rows they deleted. The erasure step, which deletes a day of answers, deletes every
-answer key of its org whose answer is gone, as every answer's key goes with its row, and
-marks the saga's ledger row when it deleted one.
+A replay answer (`loom.idempotency`) is stored sealed in `response_body` under its org's
+answer key, one random 32-byte row of `loom.answer_keys` per org
+(`server/core/idempotency.py`). The store makes the key when the org has none, as a commit
+makes a content key, and stores the answer only on a claim made after the org's last erasure
+fence. An erasure's step deletes the key in its fence's transaction, under the org's claim
+lock, which every store holds shared: every answer stored before the fence is sealed under
+that key, and the first store after it makes a new one. The step then deletes the answers
+claimed before the fence and rewrites `loom.answer_keys` with `pg_repack`, as a key
+partition is rewritten, under part 64 of `loom.content_key_rewrites`. The table holds a row
+per org, so the copy is short and writes little WAL. `VACUUM FULL` would hold its lock for
+less, but it copies a deleted row that a snapshot taken before the delete can still see. An
+org's deletion deletes its key with its other rows and rewrites the table too. A replay
+reads the key in a statement after the row's, as its row lock may have waited on the store
+that made it, and an answer the org's key does not open was claimed before a fence whose
+step deletes it: the replay deletes it and claims the idempotency key afresh, as for an
+expired one. The expiry sweep deletes no key.
 
 A build before content keys stored every row plain, and the copy of a ClickHouse deployment
 into Postgres (`loom authority migrate`) still does. A boot under the Postgres authority

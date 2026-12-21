@@ -187,7 +187,7 @@ def test_a_commit_makes_its_keys_after_the_head_locks_and_stores_sealed_rows(
     """Postgres makes each source's key under the namespace's lock and the heads' locks,
     and the head and the delivery are stored with their text sealed under it."""
     from server.core.seal import SEALED
-    from server.knowledge.domain.sealed_documents import key_ref, open_document
+    from server.knowledge.domain.sealed_documents import open_document, source_key_ref
 
     conn["conn"] = c = _Conn({"a": 5})
     _commit([{**_row("a", 9), "description": "said of it"}], {"a": 5})
@@ -203,7 +203,7 @@ def test_a_commit_makes_its_keys_after_the_head_locks_and_stores_sealed_rows(
     ]
     assert order == sorted(order)
     [made] = [a for s, a in c.calls if s == content_keys._INSERT_KEYS]
-    assert tuple(col[0] for col in made) == key_ref("o", "n", "a")
+    assert tuple(col[0] for col in made) == source_key_ref("o", "n", "a")
     stored = [
         a[7] if "knowledge_heads" in s else a[5]
         for s, a in c.calls

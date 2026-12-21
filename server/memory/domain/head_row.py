@@ -3,7 +3,7 @@
 `loom.memory_current` keeps each head's identity, id, version and content hash in typed
 columns beside `row`, the `loom.memory` row it serves. Every head reader lays the columns
 over the row (`head_row`), so it serves the same row whether `row` repeats them or not,
-and opens a sealed row with the head's content key (`content_keys.open_row`).
+and opens a sealed row with the head's content key (`sealed_memory.open_row`).
 """
 
 from __future__ import annotations
