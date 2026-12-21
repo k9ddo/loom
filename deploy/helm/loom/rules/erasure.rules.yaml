@@ -3,6 +3,11 @@
 # mask failed, or since its first look until a pass has gone through its tables. A pass
 # every interval sends every masked table its mask, so in both modes a masked row outlives
 # the interval only by the time its table's mask runs.
+#
+# The lease holder's erasure_recovery pass reports, by scope type, the sagas recorded
+# failed and the age of the oldest saga still in progress. A failed saga waits for its next
+# attempt or an operator's resume, and an erasure is owed within a day of its request; a
+# saga whose held documents wait for a hold's release has completed and counts in neither.
 groups:
   - name: loom-erasure
     rules:
@@ -16,3 +21,15 @@ groups:
           summary: "Masked rows outlive the compaction pass"
           description: "No compaction pass without a failed mask has run for {{ $value | humanizeDuration }} past erasure_compaction_interval_hours, so rows a lightweight delete masked, erased ones among them, may still be in a table's parts and in every backup taken of them."
           runbook_url: __RUNBOOK_URL__#loomerasurecompactionbehind
+      - alert: LoomErasureBehind
+        expr: >-
+          max by (scope_type) (loom_erasure_sagas_ratio{job="__JOB__",state="failed"}) > 0
+          or max by (scope_type) (loom_erasure_saga_oldest_in_flight_seconds{job="__JOB__"}) > 86400
+        for: 0m
+        labels:
+          severity: warning
+          job: __JOB__
+        annotations:
+          summary: "An erasure failed or is overdue"
+          description: "An erasure saga of scope type {{ $labels.scope_type }} is recorded failed, or one has been in progress for more than a day since its request. Read the saga ids from erasure.list (state failed or in_progress) and resume each as the runbook says."
+          runbook_url: __RUNBOOK_URL__#loomerasurebehind

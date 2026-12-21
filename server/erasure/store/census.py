@@ -8,7 +8,11 @@ classifies auth-owner registries erased by their private lifecycle, and
 `TRANSIENT_TABLES` the tables a command keeps only while it runs. Two counts are not a
 table's: `OBJECT_RESIDUE`, the scope's originals in the document bucket, which
 re-opens `documents.tombstone`, and under the Postgres authority `PART_RESIDUE`, the
-scope's compiler-tier upload parts there, which re-opens `code_index.purge`.
+scope's compiler-tier upload parts there, which re-opens `code_index.purge`. A namespace
+scope's census also counts `NONCURRENT_RESIDUE`, the erased originals a versioned bucket
+keeps as noncurrent versions with no rule to expire them, which no step can delete.
+`PERSON_ID_TABLES` names, for each table that can hold a person's identifiers, the
+person erasure's step that erases them or why none does.
 """
 
 from __future__ import annotations
@@ -23,6 +27,7 @@ from typing import Any
 from server.core import authority_copy, ch_params, object_store, pg
 from server.core.ch import class_timeout_s, decision_reads, sequential_reads, statement_timeout
 from server.core.repo_base import _CHClient, _default_client, query_all_sliced
+from server.erasure.domain.receipts import BucketReach
 from server.erasure.domain.scopes import SESSION_TABLES, parse_session_scope
 from server.erasure.store import steps_held
 from server.erasure.store.mutations import (
@@ -232,6 +237,17 @@ CODE_INDEX_TABLES: tuple[str, ...] = (
     "loom.code_test_map",
     "loom.code_unit_risk",
     "loom.code_unit_signal",
+)
+
+# The code tables whose rows a change's author wrote, or that read a change by its author
+# (`code_pr_decision_reads`, by the change's number): a person erasure's step for them,
+# and its census (`speaker_saga.speaker_residue`), match the person's code-host logins.
+CODE_ROWS_STEP = "speaker.code_rows"
+CODE_AUTHOR_TABLES: tuple[str, ...] = (
+    "loom.code_gh_items",
+    "loom.code_pr_decision_reads",
+    "loom.code_pr_history",
+    "loom.code_pr_reviews",
 )
 
 _CENSUS: tuple[Substrate, ...] = (
@@ -815,8 +831,18 @@ _CENSUS: tuple[Substrate, ...] = (
         "projection_failures.delete",
     ),
     # The repository index, counted for a namespace scope and owned by `code_index.purge`; no
-    # user axis (the rows are the repository's, not a subject's).
-    *(Substrate(table, None, "code_index.purge", None) for table in CODE_INDEX_TABLES),
+    # user axis (the rows are the repository's, not a subject's). The change history names
+    # its authors by their code-host logins, so a person erasure counts those tables too.
+    *(
+        Substrate(
+            table,
+            None,
+            "code_index.purge",
+            None,
+            speaker_step=CODE_ROWS_STEP if table in CODE_AUTHOR_TABLES else "",
+        )
+        for table in CODE_INDEX_TABLES
+    ),
     # The vocabulary refs anchored in a code namespace hold copies of its declaration heads
     # and member lines, no memory content: they leave with the code namespace, as its
     # index does. Its `namespace` column is the vocabulary's namespace, whose erasure
@@ -1492,6 +1518,45 @@ NO_MEMORY_CONTENT: dict[str, str] = {
 }
 
 
+_PRINCIPALS = (
+    "none: Loom principals and their sign-in addresses, which a user erasure or the "
+    "account's own lifecycle erases; a person erasure never names a Loom user"
+)
+# A table that can hold a person's identifiers (an email, a member list, an upstream author
+# or login) names the person erasure's step that erases them, which is its census row's
+# `speaker_step`, or "none: <why no person erasure step does>".
+# tests/unit/test_every_table_is_classified.py finds each such table by its columns.
+PERSON_ID_TABLES: Mapping[str, str] = {
+    "loom.assistant_service": "none: the assistant's own service account address",
+    **dict.fromkeys(CODE_AUTHOR_TABLES, CODE_ROWS_STEP),
+    "loom.code_repo_groups": "none: its members are repository namespaces, not people",
+    "loom.discussion_turns": "speaker.rewrite",
+    **dict.fromkeys(
+        ("loom.document_marks", "loom.document_open_marks"),
+        "none: the marked code's last commit author as the repository records it; the "
+        "namespace's erasure deletes the mark",
+    ),
+    "loom.knowledge_group_members": (
+        "none: an upstream group's members, the access evidence each sync reads again; a "
+        "person erasure removes a person's words, not their access"
+    ),
+    "loom.live_sources": "none: a live source's service login, configuration an admin entered",
+    "loom.memory_user_corrections": _PRINCIPALS,
+    "loom.namespace_invites": _PRINCIPALS,
+    "loom.namespaces": _PRINCIPALS,
+    "loom.oauth_state": _PRINCIPALS,
+    "loom.operator_edges": _PRINCIPALS,
+    "loom.principal_groups": _PRINCIPALS,
+    "loom.read_receipts": "speaker.receipts",
+    "loom.read_receipts_private": "speaker.receipts",
+    "loom.scim_users": _PRINCIPALS,
+    "loom.session_brief_revisions": _PRINCIPALS,
+    "loom.session_briefs": _PRINCIPALS,
+    "loom.speaker_suppressions": "none: keyed person hashes only, the keep-out guard",
+    "loom.sso_links": _PRINCIPALS,
+}
+
+
 # Tables a command creates and drops within its own run, outside schemas/schema.sql, each
 # with why no erasure step reaches it. None is a census row: no erasure runs while one
 # exists. A cell scan refuses a leftover one as unclassified.
@@ -1754,7 +1819,9 @@ def steps_to_reopen(residue: Mapping[str, Any] | str | None, scope_type: str) ->
     steps are count-first and idempotent, so re-running one over a clean
     table costs a single count(). `residue` is the ledger's per-table map
     (`parse_residue`); `OBJECT_RESIDUE` re-opens `documents.tombstone`, `PART_RESIDUE`
-    `code_index.purge`, and other keys the registry does not know are ignored."""
+    `code_index.purge`, and other keys the registry does not know are ignored:
+    `NONCURRENT_RESIDUE` among them, since no step can delete a noncurrent version (a
+    lifecycle rule the operator adds expires it)."""
     hot = {t for t, n in parse_residue(residue).items() if n > 0}
     if not hot:
         return set()
@@ -2124,6 +2191,36 @@ async def object_residue(org: str, scope_value: str | Sequence[str]) -> int:
             bucket, prefix, _originals_of(org, n, kept=held.keeps_object)
         )
     return left
+
+
+async def noncurrent_residue(
+    org: str, scope_value: str | Sequence[str]
+) -> tuple[int, BucketReach | None]:
+    """The erased namespaces' originals a versioned document bucket keeps as noncurrent
+    versions that no lifecycle rule expires (`noncurrent_left` over their prefixes, a key
+    a legal hold keeps left out), and what the bucket does with them; (0, None) with no
+    bucket. In a bucket that is not versioned, or under a rule covering the prefix, none
+    is residue: the rule removes them by the receipt's bound. A refused versioning or
+    lifecycle read raises ObjectStoreError: the census fails, and so does the saga."""
+    bucket = settings.document_s3_bucket
+    if not bucket:
+        return 0, None
+    rules = await object_store.bucket_rules_async(bucket, object_store.root_prefix())
+    if rules.error:
+        raise object_store.ObjectStoreError(
+            f"object store read lifecycle failed ({rules.error})", operation="read lifecycle"
+        )
+    if not rules.versioned or rules.days is not None:
+        return 0, BucketReach(rules.versioned, rules.days, True, 0)
+    names = set(namespaces_of(scope_value))
+    held = await steps_held.held_scope(org, "namespace", scope_value)
+
+    def owned(key: str) -> bool:
+        return object_store.in_namespaces(key, org, names) and not _kept_key(key, held.keeps_object)
+
+    prefixes = [object_store.namespace_prefix(org, n) for n in sorted(names)]
+    left = await object_store.noncurrent_left(bucket, prefixes, owned)
+    return left, BucketReach(True, None, True, left)
 
 
 async def part_residue(org: str, scope_value: str | Sequence[str]) -> int:

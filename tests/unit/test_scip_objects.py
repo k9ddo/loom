@@ -21,7 +21,7 @@ from server.core import object_store
 from server.core.errors import ValidationError
 from server.erasure.app import saga_steps
 from server.erasure.store import census, org_scope
-from tests.unit.test_document_object_store import BUCKET, FakeS3
+from tests.unit.s3_fake import BUCKET, FakeS3
 
 DATA = b'{"part": 0}'
 SHA = hashlib.sha256(DATA).hexdigest()

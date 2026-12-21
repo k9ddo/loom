@@ -37,6 +37,8 @@ from server.core.vectors.index.domain import (
     SEARCH_HOLD_SECONDS,
     IndexSpec,
 )
+from server.erasure.domain.failure_reason import NONCURRENT_UNEXPIRED_REASON
+from server.erasure.domain.receipts import NONCURRENT_RESIDUE
 from server.erasure.domain.step_claims import StepClaimBusy
 from server.erasure.store import census as erasure_census
 from server.erasure.store import refusals as refusal_steps
@@ -95,15 +97,29 @@ class ErasureResidueError(RuntimeError):
         super().__init__(f"residue after erasure: {residue}")
 
 
+class NoncurrentUnexpiredError(ErasureResidueError):
+    """The census found nothing left but the erased originals a versioned document bucket
+    keeps as noncurrent versions with no rule to expire them. No step can delete them:
+    its text tells the requester what the operator does."""
+
+    def __init__(self, per_table: dict[str, int]) -> None:
+        super().__init__(per_table)
+        self.args = (NONCURRENT_UNEXPIRED_REASON,)
+
+
 class ErasureStepError(RuntimeError):
     """A saga step failed. Names the step and `caller_text` of the cause, which the
     ledger's `failure_reason` and the `erasure.failed` audit event carry to the
     requester. A backend's text (a statement, an address, a remote's response) stays
-    in the log; a residue failure keeps its census counts, since they name what is left."""
+    in the log; a residue failure keeps its census counts, since they name what is left,
+    and a `NoncurrentUnexpiredError` is its text alone."""
 
     def __init__(self, step: str, cause: BaseException) -> None:
         self.step = step
         self.cause = cause
+        if isinstance(cause, NoncurrentUnexpiredError):
+            super().__init__(NONCURRENT_UNEXPIRED_REASON)
+            return
         detail = caller_text(cause)
         if isinstance(cause, ErasureResidueError) and (counts := str(cause).strip()):
             detail = f"{type(cause).__name__}: {counts}"
@@ -115,17 +131,27 @@ async def _step_verify_residue(
 ) -> int:
     """Verified forgetting: count what is still live in scope across every
     substrate the read paths touch. Fills `holder` for the terminal
-    checkpoint; zero is the only pass."""
+    checkpoint; zero is the only pass. A namespace scope also counts the objects left
+    in the document bucket, current and noncurrent, and leaves what the bucket does with
+    an erased original (`holder["bucket"]`) and how many mirrors it reached
+    (`holder["mirrors"]`, the ones `erased_scope` added) for the receipt."""
     spellings = await census_spellings(org, scope_type, scope_value)
     per_table = await erasure_census.residue_census(
         org, scope_type, scope_value, spellings=spellings
     )
-    if scope_type == "namespace":  # and the scope's objects left in the document bucket
+    if scope_type == "namespace":
         per_table.update(await erasure_census.bucket_residue(org, scope_value))
+        left, holder["bucket"] = await erasure_census.noncurrent_residue(org, scope_value)
+        if holder["bucket"] is not None:  # a document bucket is configured
+            per_table[NONCURRENT_RESIDUE] = left
+        holder["mirrors"] = sum(1 for ns in namespaces_of(scope_value) if is_mirror_name(ns))
     holder["per_table"] = per_table
     holder["count"] = sum(per_table.values())
     holder["verified_at"] = datetime.now(UTC).replace(tzinfo=None)
     if holder["count"]:
+        hot = {t for t, n in per_table.items() if n}
+        if hot == {NONCURRENT_RESIDUE}:
+            raise NoncurrentUnexpiredError(per_table)
         raise ErasureResidueError(per_table)
     return 0
 

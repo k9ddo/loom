@@ -246,7 +246,7 @@ def test_the_bucket_nonce_is_the_object_under_the_prefix_and_none_without_it(
     """Prepare writes `<prefix>/_cell_probe`; the listener reads it back, and reads None
     once it is deleted or with no bucket at all."""
     from server.core import object_store
-    from tests.unit.test_document_object_store import FakeS3
+    from tests.unit.s3_fake import FakeS3
 
     fake = FakeS3()
     monkeypatch.setattr(object_store, "_client", lambda: fake)

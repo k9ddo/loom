@@ -78,6 +78,16 @@ _code_mirror_bytes: dict[str, int] = {}
 _code_mirror_disk: int | None = None
 _code_mirror_lock = threading.Lock()
 
+# The live erasure sagas failed or in progress, by (scope type, state): their count and
+# the seconds since the oldest one's request, and when the erasure_recovery pass read them
+# (Unix seconds), set at each pass (`server/erasure/workers/recovery.py`) and reported as
+# long as the purge lag.
+_erasure_sagas: dict[tuple[str, str], tuple[int, float]] = {}
+_erasure_sagas_at = 0.0
+# The scope types and states the saga gauges report, each with its zero.
+ERASURE_SCOPE_TYPES = ("user_id", "namespace", "namespace_list", "session", "speaker")
+ERASURE_SAGA_STATES = ("failed", "in_progress")
+
 # When the next compaction pass is due, an interval after the start of the last one with
 # no failed mask (Unix seconds), from the pass's last look
 # (`server/erasure/workers/reclaim.py`), and the monotonic time that reading stops being
@@ -1248,6 +1258,25 @@ def _register_worker_gauges(meter: Any) -> None:
         unit="s",
     )
 
+    # Set by the erasure_recovery pass in the lease holder: a saga recorded failed waits
+    # for an operator (or its next attempt), and one in progress past a day is overdue.
+    meter.create_observable_gauge(
+        name="loom.erasure.sagas",
+        callbacks=[_erasure_saga_counts],
+        description="Erasure sagas of the last 90 days recorded failed or in progress, by "
+        "scope type and state, as the erasure_recovery pass last read them. Reported for "
+        "an hour after that pass, by its process.",
+        unit="1",
+    )
+    meter.create_observable_gauge(
+        name="loom.erasure.saga_oldest_in_flight_seconds",
+        callbacks=[_erasure_oldest_in_flight],
+        description="Seconds since the request of the oldest erasure saga still in "
+        "progress, by scope type, as the erasure_recovery pass last read it, aged since; "
+        "0 with none. Reported for an hour after that pass, by its process.",
+        unit="s",
+    )
+
     # Breaker state needs no CH round-trip, so it gets its own callback.
     def _breaker(_options: Any) -> Any:
         from opentelemetry.metrics import Observation
@@ -1919,6 +1948,57 @@ def _lineage_lag(gauge: str) -> Any:
         return [Observation(lag + max(0.0, now - at) if lag > 0 else 0.0)]
 
     return observe
+
+
+def set_erasure_sagas(states: Iterable[tuple[str, str, int, float]]) -> None:
+    """Publish the live sagas failed or in progress: (scope type, state, count, seconds
+    since the oldest one's request). A pair absent reads 0. Never raises."""
+    global _erasure_sagas_at
+    try:
+        with _worker_failure_lock:
+            _erasure_sagas.clear()
+            for scope_type, state, n, age_s in states:
+                _erasure_sagas[(scope_type, state)] = (int(n), max(0.0, float(age_s)))
+            _erasure_sagas_at = time.time()
+    except Exception:  # noqa: BLE001 — telemetry must never fail the caller
+        pass
+
+
+def _erasure_saga_readings() -> tuple[dict[tuple[str, str], tuple[int, float]], float] | None:
+    """The last pass's readings and how long ago it read them; None once stale."""
+    with _worker_failure_lock:
+        readings, at = dict(_erasure_sagas), _erasure_sagas_at
+    since = time.time() - at
+    return (readings, max(0.0, since)) if at and since <= _PURGE_LAG_FRESH_S else None
+
+
+def _erasure_saga_counts(_options: Any) -> Any:
+    from opentelemetry.metrics import Observation
+
+    if (read := _erasure_saga_readings()) is None:
+        return []
+    readings, _ = read
+    return [
+        Observation(
+            readings.get((scope, state), (0, 0.0))[0],
+            attributes={"scope_type": scope, "state": state},
+        )
+        for scope in ERASURE_SCOPE_TYPES
+        for state in ERASURE_SAGA_STATES
+    ]
+
+
+def _erasure_oldest_in_flight(_options: Any) -> Any:
+    from opentelemetry.metrics import Observation
+
+    if (read := _erasure_saga_readings()) is None:
+        return []
+    readings, since = read
+    out = []
+    for scope in ERASURE_SCOPE_TYPES:
+        n, age = readings.get((scope, "in_progress"), (0, 0.0))
+        out.append(Observation(age + since if n else 0.0, attributes={"scope_type": scope}))
+    return out
 
 
 def _compaction_overdue(_options: Any) -> Any:

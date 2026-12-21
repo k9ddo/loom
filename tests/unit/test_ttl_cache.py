@@ -362,3 +362,92 @@ def test_a_name_of_a_cache_sized_by_its_own_setting_is_logged_and_ignored(
         "LOOM_PROCESS_CACHE_ENTRIES names a cache sized by its own setting, ignored: "
         "['embedding.vectors']"
     ]
+
+
+def test_the_longest_expiring_ttl_reads_a_callable_ttl_now(monkeypatch) -> None:
+    """An erasure receipt's process-cache bound: the longest TTL of a cache that expires."""
+    monkeypatch.setattr(ttl_cache, "_CACHES", [])
+    assert ttl_cache.max_finite_ttl_s() == 0.0
+    ttl = [30.0]
+    TtlCache(10.0, name="test")
+    TtlCache(math.inf, name="test")
+    TtlCache(lambda: ttl[0], name="test")
+    assert ttl_cache.max_finite_ttl_s() == 30.0
+    ttl[0] = math.inf
+    assert ttl_cache.max_finite_ttl_s() == 10.0
+
+
+# Every cache in server/ that never expires, and why an erasure receipt's process-cache
+# bound (`max_finite_ttl_s`) need not wait for it: it holds no memory content (`none:`),
+# serves an entry only once a store read confirms it (`checked:`), holds a repository's
+# text or facts keyed by commit, path or mirror (`repository:`), or the dashboard's
+# files (`assets:`); or the entry derives from a caller's query text and is served only
+# for the same text again (`query:`).
+UNTIMED_CACHES: dict[str, str] = {
+    "auth.attempts_over": "none: a time per attempt kind and key digest",
+    "auth.personal_namespace": "none: the (org, subject) pairs resolved",
+    "auth.tenancy_elsewhere": "none: the cell an org is placed in",
+    "code.blame_wide": "repository: a commit graph per mirror and base",
+    "code.blame_wide_locks": "none: a lock per mirror and base",
+    "code.commits_since": "repository: a count between two commits",
+    "code.covered": "repository: whether a commit is an ancestor",
+    "code.foreign_commits": "repository: a fetch backoff per missing commit",
+    "code.header_texts": "repository: a header's text, forgotten at a write to its path",
+    "code.lag_between": "repository: a count between two commits",
+    "code.maintainers_synced": "none: the branches whose maintainer sync ran",
+    "code.mirror_heads": "repository: the heads a mirror holds",
+    "code.mirror_pr_facts": "repository: a merge's facts from a mirror's log",
+    "code.paths_since": "repository: the paths changed between two commits",
+    "code.refresh_locks": "none: a lock per namespace",
+    "code.registered": "none: the branches registered",
+    "code.repo_status": "repository: an index status, refreshed while served",
+    "code.unsandboxed_logged": "none: a skip logged once",
+    "identity.autoregistered": "none: the namespaces registered",
+    "insights.incident_locks": "none: a lock per incident read",
+    "knowledge.query_history_breakers": "none: a circuit per source",
+    "live.breakers": "none: a circuit per source",
+    "llm.identity": "none: a trust's claims and a namespace's owner, read again past a minute",
+    "memory.admission_vectors": "checked: a vector read for the key and version a write's check read",
+    "memory.code_link_anchors": "repository: the commits that removed a definition",
+    "memory.definition_names": "checked: each read compares its marks with the store's",
+    "memory.key_axis_shares": "none: a share and a probe's error",
+    "memory.list_counts": "none: counts keyed by the namespace version they were read at",
+    "memory.query_entities": "query: the entities of a query text, keyed by its digest",
+    "memory.scan_counts": "none: a vector row count per namespace",
+    "memory.verb_synonyms": "query: a query verb's synonyms",
+    "memory.webhook_health": "none: a webhook's failure count and cooldown",
+    "slack.config_lost": "none: a source whose lost config was logged",
+    "storage.frontend_assets": "assets: the dashboard's content-addressed files",
+    "tracker.registered": "none: the tracker namespaces registered",
+    "tracker.upstream_logged": "none: a namespace logged once",
+    "transport.budget_windows": "none: a suppressed-row count per key",
+    "transport.mcp_agents": "none: a session's agent name",
+    "transport.mcp_begin_failed": "none: when a run's first begin failed",
+    "transport.mcp_runs": "none: a session's run ids",
+}
+_UNTIMED_TAGS = ("none: ", "checked: ", "repository: ", "assets: ", "query: ")
+
+
+def _untimed_cache_names() -> set[str]:
+    """The `name=` of each `TtlCache(` call in server/ whose TTL spells `inf`."""
+    import ast
+    from pathlib import Path
+
+    found = set()
+    for path in sorted((Path(__file__).resolve().parents[2] / "server").rglob("*.py")):
+        for node in ast.walk(ast.parse(path.read_text(), str(path))):
+            if not (isinstance(node, ast.Call) and getattr(node.func, "id", "") == "TtlCache"):
+                continue
+            kw = {k.arg: k.value for k in node.keywords}
+            ttl = node.args[0] if node.args else kw.get("ttl_s")
+            if ttl is not None and "inf" in ast.unparse(ttl):
+                name = kw.get("name")
+                found.add(name.value if isinstance(name, ast.Constant) else ast.unparse(node))
+    return found
+
+
+def test_every_cache_that_never_expires_says_why_an_erasure_need_not_wait_for_it() -> None:
+    found = _untimed_cache_names()
+    assert sorted(found - set(UNTIMED_CACHES)) == [], "classify each in UNTIMED_CACHES"
+    assert sorted(set(UNTIMED_CACHES) - found) == [], "no such untimed cache"
+    assert [n for n, why in UNTIMED_CACHES.items() if not why.startswith(_UNTIMED_TAGS)] == []

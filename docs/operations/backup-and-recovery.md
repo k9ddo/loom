@@ -114,6 +114,16 @@ restored, as a ClickHouse backup's retention is for rows. `loom doctor` checks i
 
 The line never prints a bucket's name.
 
+A namespace erasure checks the bucket too: on a versioned bucket with no such rule, it
+counts the erased originals' noncurrent versions as residue and ends `failed` until the
+rule exists ([the receipt](../features/memory/retention-and-erasure.md#the-receipt)). Under
+the rule, its receipt's `objects.noncurrent_versions` record names when they are gone
+(`gone_by`, the same bound), and `dev/check_erasure_bucket.py` counts the versions left in
+the bucket, and in a replica with `--replica-bucket`, once that time has passed. The
+census reads the bucket's own rules only: delete-marker replication and a replica's expiry
+are the doctor line's to check. A ClickHouse backup taken after the receipt's
+`storage_clear_at` holds none of the erasure's rows.
+
 A dump carries no original's bytes for such rows, so it cannot move them: rows restored
 into another deployment still name the source bucket, its erasure refuses them as outside
 its bucket and prefix, the source's sweep deletes the objects once the source's rows are

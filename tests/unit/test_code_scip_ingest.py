@@ -256,7 +256,7 @@ def test_clickhouse_only_keeps_parts_in_clickhouse_with_a_bucket_configured(
 ) -> None:
     """The bucket holds compiler-tier parts only under the Postgres authority."""
     from server.core import object_store
-    from tests.unit.test_document_object_store import FakeS3
+    from tests.unit.s3_fake import FakeS3
 
     bucket = FakeS3()
     monkeypatch.setattr(object_store, "_client", lambda: bucket)

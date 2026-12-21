@@ -64,7 +64,13 @@ from server.erasure.domain.speaker_match import (
     match_turn_map,
 )
 from server.erasure.domain.step_claims import StepClaimBusy, step_holder
-from server.erasure.store import pg_ledger, speaker_items, steps_ledgers, steps_memory
+from server.erasure.store import (
+    pg_ledger,
+    speaker_code_rows,
+    speaker_items,
+    steps_ledgers,
+    steps_memory,
+)
 from server.erasure.store import speaker_suppressions as entries_store
 from server.erasure.store import steps_graph as graph_steps
 from server.erasure.store.rows import RequestRow
@@ -226,6 +232,9 @@ class SpeakerRun:
     save: Callable[[], Awaitable[None]] = _no_save
     on_progress: Callable[[], None] = lambda: None
     namespaces: tuple[str, ...] = field(default=())
+    # The person's code-host logins the confirmation matched, lower-cased: the code plane's
+    # change history names its authors by them. None matched, no code row is counted.
+    code_logins: tuple[str, ...] = ()
     # Each address's `aliases.held_by_loom_principal` answer, read once per run: the step
     # and the census share it. Kept in memory only, as the scope stores hashes.
     principals: dict[str, bool] = field(default_factory=dict)
@@ -1516,6 +1525,9 @@ async def _speaker_residue(run: SpeakerRun) -> dict[str, int]:
     counted = await steps_ledgers.count_speaker_rows(run.org, namespaces, spellings)
     for table, n in counted.items():
         _bump(out, table if table in steps_ledgers.RECEIPT_TABLES else f"events:{table}", n)
+    code = await speaker_code_rows.count_code_rows(run.org, run.scope.namespaces, run.code_logins)
+    for table, n in code.items():
+        _bump(out, table, n)
     return out
 
 

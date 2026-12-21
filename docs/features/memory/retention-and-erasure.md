@@ -846,8 +846,46 @@ written by a build that keeps no census. The receipt's fields:
   the first time the [compaction pass](#the-compaction-pass) found every table the saga
   deletes rewritten since the saga completed. Null until then, and always null where
   `purge` is false. Backups taken before it may still hold the rows, until they expire.
+- `copies_reached`: every store the saga reached and what it left there, one record per
+  `census` key in key order, then the document bucket's earlier versions, the server's
+  caches and the mirrors. Null while the saga runs, when the census does not count every
+  store, and on a receipt an older build wrote. Each record has:
+  - `store` and `label`: the census key, or `objects.noncurrent_versions` (the earlier
+    versions a versioned document bucket keeps of erased originals), `process_caches`
+    or `mirrors`; and the store in words, as the dashboard and `loom erasure status`
+    show it.
+  - `residue`: rows or objects left, or null when the store is not counted.
+  - `rows` and `step`: the step that owns the store and, when it owns this store alone,
+    the rows it removed in this run; for `mirrors`, the mirrors reached.
+  - `gone_by`: for a copy that expires by itself, when it is gone at the latest (UTC).
+  - `note`: why the store is counted as it is: `noncurrent_days:<n>` (a lifecycle rule of
+    n days expires the earlier versions), `no_noncurrent_expiry`, `not_versioned`,
+    `lifecycle_unreadable`, `keys_not_listed` (the earlier versions are not counted: a user
+    or session scope's deleted keys cannot be listed again, nor those of a run that
+    stopped before its census), `ttl` (the caches), `codes_only` (the mirrors, whose
+    receipts are codes only), or empty for a count.
+
+  A mirror's receipt names no store (`[]`), as it shows no count.
+
 - The subject is the status's `org`, `scope_type` and `scope_value`; the times are its
   `completed_at`, `verified_at` and `storage_clear_at`.
+
+A versioned document bucket keeps an erased original as a noncurrent version. In a
+namespace scope the census counts those versions as `objects.noncurrent_versions` (a first
+listing page per namespace, as for `objects.document_originals`) unless a lifecycle rule
+expires every noncurrent version under the document prefix
+(`NoncurrentVersionExpiration`). A namespace erasure on a versioned bucket without one
+fails with a reason that says so; once an operator adds the rule (`loom doctor` names it
+on its `document_bucket_lifecycle` line), the next recovery pass completes the erasure,
+or `loom erasure-re-verify --id <id> --resume` does once recovery has stopped retrying it.
+Under a rule of n days the record's `gone_by` is n days after `completed_at`, counted to
+the next midnight UTC, plus a day for the store to apply the expiry: at most n + 2 days.
+The census reads the bucket's versioning and lifecycle and lists its versions, so the
+document store's credential needs `s3:GetBucketVersioning`,
+`s3:GetLifecycleConfiguration` and `s3:ListBucketVersions`; a refused read fails the
+namespace erasure, which the recovery pass retries. The caches' `gone_by` is
+`completed_at` plus the longest lifetime of a server cache that expires; a cache that
+never expires holds no memory content, or serves an entry only once its store confirms it.
 
 The receipt is Loom's count. Keep the answer: `erasure.status` serves the ledger row for 89
 days after the request, and the `erasure.completed` audit row, which carries the census too,
@@ -949,14 +987,27 @@ request ledger's view holds only its window
 ([`sql_v1_agent_events`](../../reference/sql-surface.md#sql_v1_agent_events)), so it
 confirms the scrub only for rows inside it. Every other census key is Loom's count alone.
 
+For a namespace erasure on a document bucket, `dev/check_erasure_bucket.py` checks the
+bucket after the receipt's bound. With an admin token of the org in `LOOM_API_KEY` and the
+server's document bucket settings in the environment, it reads the receipt through
+`erasure.status`, lists every object version under each namespace prefix of the scope
+(and in a replica bucket with `--replica-bucket <name>`), and prints the requested,
+completed and measured times, the bound and the counts of current and earlier versions
+left. It exits 0 when none is left at or after the bound, 1 when one is, and 2 when it runs
+before the bound:
+
+```bash
+LOOM_API_KEY=<admin token> python dev/check_erasure_bucket.py --org <org> --erasure-id <id>
+```
+
 What the receipt does not cover:
 
 - backups, point-in-time recovery, WAL and standbys of either service;
 - copies made outside Loom, such as a table built in an org's own Postgres from the
   [SQL surface](../../reference/sql-surface.md);
 - an unrelated row written after the census, outside its erasure scope;
-- for a user scope, document originals in the bucket, which the census counts for a
-  namespace scope only.
+- for a user scope, document originals in the bucket and their earlier versions, which
+  the census counts for a namespace scope only.
 
 Consent checks fence delayed memory publishers and refuse removed values in later
 snapshot restoration. See [memory consent](../../architecture/memory-consent.md) for
@@ -1044,6 +1095,13 @@ during an upgrade, and any erasure whose census a read receipt landed after. Wit
 their census and the rows of the history of shared copies stamped before it
 ([maintenance](../../operations/maintenance.md#erasure)). See
 [troubleshooting](../../operations/troubleshooting.md).
+
+At each pass the `erasure_recovery` worker reads the erasures of the last 89 days that are
+`failed` or `in_progress`, by scope type, into `loom.erasure.sagas` (labels `scope_type`
+and `state`) and the seconds since the oldest in-progress one's request into
+`loom.erasure.saga_oldest_in_flight_seconds`. `LoomErasureBehind` fires for any failed
+erasure and for one in progress past a day
+([alerts](../../operations/alerts.md#loomerasurebehind)).
 
 ### A mutation that keeps failing
 

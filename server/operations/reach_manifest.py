@@ -469,6 +469,7 @@ STATIC_REACH: dict[str, tuple[str, ...]] = {
     ),
     "erasure.status": (
         "sdk_method",
+        "sdk_example",
         "dashboard",
     ),
     "erasure.suppressions_list": (

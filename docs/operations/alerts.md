@@ -614,6 +614,33 @@ A mask still running when the pass stops waiting, 90 minutes in, is not a failed
 neither is a younger mask still running when a table's turn comes: the mask goes on after
 the pass, and the worker stamps the receipts it clears once it has finished.
 
+## LoomErasureBehind
+
+An erasure of the last 89 days is recorded `failed`, or one has been in progress for more
+than a day: the requester has no completed receipt, and what the saga has not removed is
+still stored. The `erasure_recovery` worker reads the erasures at each pass on the process
+that holds the workers' lease, which alone reports the gauges (`loom.erasure.sagas`,
+`loom.erasure.saga_oldest_in_flight_seconds`). `erasure.list` with `status: failed` or
+`in_progress` names them; `erasure.status` of each gives its `failure_reason`, its
+`current_step` and its residue.
+
+- The failure reason says erased originals stay as earlier versions in the document
+  bucket: the bucket is versioned and no lifecycle rule expires its noncurrent versions.
+  Add a `NoncurrentVersionExpiration` rule (NoncurrentDays 1) covering the document
+  prefix, and check that `loom doctor` passes its `document_bucket_lifecycle` line. The
+  next recovery pass completes the erasure, or, once recovery has stopped retrying it,
+  `loom erasure-re-verify --id <id> --resume` does.
+- Any other failure: fix the cause the reason names (see
+  [troubleshooting](troubleshooting.md)), then run
+  `loom erasure-re-verify --id <id> --resume`, which runs the saga again from its
+  checkpoint.
+- In progress past a day: `erasure.status` gives the step it is on. The recovery worker
+  resumes a saga stranded in progress; when its passes fail, their errors are in
+  `workers.status`.
+
+The alert stops once every such erasure has completed, or its ledger row is older than 89
+days.
+
 ## LoomPostgresPoolSaturated
 
 A process uses 90% or more of its pooled Postgres connections for 10 minutes. Requests

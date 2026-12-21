@@ -2662,7 +2662,12 @@ document bucket configured, the bucket objects left under the erased namespaces
 namespace); a non-zero count re-opens `documents.tombstone`. Under the Postgres authority
 the census also counts the compiler-tier upload parts left under the namespaces' prefixes
 of `<document_s3_prefix>-scip/` (`objects.code_scip_parts`), which re-opens
-`code_index.purge`. The registry is in
+`code_index.purge`. On a versioned document bucket that no lifecycle rule expires
+noncurrent versions in, it counts the erased originals' noncurrent versions too
+(`objects.noncurrent_versions`, a first page of the version listing per namespace). No
+step can delete those, so they re-open none: a census whose only residue they are fails
+the saga with a reason that names the missing rule, and the run after an operator adds it
+passes. The registry is in
 `server/erasure/store/census.py`:
 
 | List                     | Holds                                                                                                                                                                                    |
@@ -2671,6 +2676,11 @@ of `<document_s3_prefix>-scip/` (`objects.code_scip_parts`), which re-opens
 | `STEP_ONLY_TABLES`       | Tables a step clears that the census does not count (the shared embeddings a user erasure deletes, consolidated tombstones, term aggregates, session outcomes, the code index purge, …). |
 | `CANONICAL_OWNER_TABLES` | Authentication registries keyed by canonical sign-in subject, erased by their owning lifecycle rather than a memory `user_id` or namespace saga.                                         |
 | `NO_MEMORY_CONTENT`      | Every other table, each with the reason it holds no content in scope.                                                                                                                    |
+
+`PERSON_ID_TABLES` names, for each table with a column that holds a person's identifier
+(an address, a member list, an upstream author or login), the person erasure step that
+erases it (its census row's `speaker_step`) or why none does;
+`tests/unit/test_every_table_is_classified.py` finds those tables by their columns.
 
 The row links (`entity_triple_rows`, `entity_edge_rows`, `entity_type_rows`) carry the
 row's writer as `user_id`, so a user's erasure finds them after the row itself is gone.
@@ -2739,7 +2749,11 @@ owns stays cancelled. Under the Postgres authority nothing is copied: a cancel i
 
 The terminal row carries `residue_count`, `residue` (per table, and the object count),
 `verified_at` and `census` (every count, zeros included, when the census counted every
-store). A resumed saga re-runs the owning step of any table the last census found rows in,
+store), and its `detail` the record of every store the run reached (`copies_reached`,
+`server/erasure/domain/receipts.py`): each census key with what is left there and the
+step that owns it, the bucket's noncurrent versions with when a lifecycle rule removes
+them, the process caches with when the longest lifetime of a cache that expires ends, and
+the mirrors reached. A resumed saga re-runs the owning step of any table the last census found rows in,
 and always re-runs `verify.residue`. Every step deletes, none tombstones: lightweight
 `DELETE FROM` on the tables in `LIGHTWEIGHT_PURGE_TABLES`, `ALTER TABLE … DELETE` on the
 rest, each mutation tagged and polled to completion, and the census counts every row of the

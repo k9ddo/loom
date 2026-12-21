@@ -16386,6 +16386,7 @@ class ErasureRequestOutput(TypedDict, total=False):
     residue: NotRequired[dict[str, int]]
     verified_at: NotRequired[Optional[str]]
     census: NotRequired[Optional[dict[str, int]]]
+    copies_reached: NotRequired[Optional[list["CopyReachedOut"]]]
     held_skipped: NotRequired[Optional[int]]
     waiting_on_holds: NotRequired[Optional[list["WaitingOnHold"]]]
     holds_partial: NotRequired[Optional[bool]]
@@ -16401,6 +16402,16 @@ class ErasureStepResult(TypedDict, total=False):
     step: Required[str]
     rows_affected: Required[int]
     notes: NotRequired[str]
+
+
+class CopyReachedOut(TypedDict, total=False):
+    store: Required[str]
+    label: NotRequired[str]
+    residue: Required[Optional[int]]
+    rows: NotRequired[Optional[int]]
+    step: NotRequired[str]
+    gone_by: NotRequired[Optional[str]]
+    note: NotRequired[str]
 
 
 class MemoriesWrittenLeft(TypedDict, total=False):
@@ -16613,6 +16624,7 @@ class ErasureStatusOutput(TypedDict, total=False):
     residue: NotRequired[dict[str, int]]
     verified_at: NotRequired[Optional[str]]
     census: NotRequired[Optional[dict[str, int]]]
+    copies_reached: NotRequired[Optional[list["CopyReachedOut"]]]
     storage_clear_at: NotRequired[Optional[str]]
     purge: NotRequired[bool]
     sources_without_reader: NotRequired[Optional[list["SourceWithoutReader"]]]

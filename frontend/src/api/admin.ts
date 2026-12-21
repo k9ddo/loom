@@ -869,6 +869,10 @@ export interface ErasureStatus extends ErasureHoldFields, MemoriesWrittenLeftFie
   residue_count: number;
   residue: Record<string, number>;
   verified_at: string | null;
+  /** Every store the saga reached, with what it left; `null` while it runs, without a
+   *  complete census and for a receipt written without it, `[]` for a withheld mirror
+   *  receipt; absent from a server a release behind. */
+  copies_reached?: CopyReached[] | null;
   /** For a user erasure: the organization's sources in collections no one can read now
    *  (its present state, no part of the receipt). `null` could not be read; absent from a
    *  server a release behind. */
@@ -887,6 +891,22 @@ export interface ErasureStatus extends ErasureHoldFields, MemoriesWrittenLeftFie
   found_after_preview?: number | null;
   name_only_not_erased?: number | null;
   deleted_documents_purged?: number | null;
+}
+
+/** Mirrors `server/erasure/api/erasure.py::CopyReachedOut`: one store an erasure reached. */
+export interface CopyReached {
+  /** The census key, kept for scripts; the dashboard shows `label`. */
+  store: string;
+  label: string;
+  /** Rows or objects left; `null` when not counted (`note` says why). */
+  residue: number | null;
+  rows?: number | null;
+  step?: string;
+  /** When a copy that expires by itself is gone at the latest (UTC). */
+  gone_by?: string | null;
+  /** `noncurrent_days:<n>`, `no_noncurrent_expiry`, `not_versioned`, `lifecycle_unreadable`,
+   *  `keys_not_listed`, `ttl`, `codes_only` or `""`. */
+  note?: string;
 }
 
 /** Mirrors `server/erasure/api/erasure.py::SourceWithoutReader`. */

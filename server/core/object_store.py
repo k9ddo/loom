@@ -41,7 +41,7 @@ import threading
 import time
 import uuid
 import weakref
-from collections.abc import AsyncGenerator, AsyncIterator, Callable, Collection, Mapping
+from collections.abc import AsyncGenerator, AsyncIterator, Callable, Collection, Mapping, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
@@ -499,11 +499,18 @@ async def _acquire_or_overload(
 
 async def _listing_or_delete(method: str, **kwargs: Any) -> Any:
     """One S3 call under one of the loop's listing and delete slots, waited for."""
+    async with _listing_slot() as lease:
+        return await _s3(method, lease=lease, **kwargs)
+
+
+@asynccontextmanager
+async def _listing_slot() -> AsyncIterator[Lease]:
+    """One of the loop's listing and delete slots, waited for."""
     slots = loop_semaphore(_LISTINGS, LISTING_SLOTS)
     await slots.acquire()
     lease = Lease(slots)
     try:
-        return await _s3(method, lease=lease, **kwargs)
+        yield lease
     finally:
         lease.close()
 
@@ -752,14 +759,14 @@ def _rule_scope(rule: Mapping[str, Any]) -> str | None:
     return None
 
 
-def bucket_rules(bucket: str, prefix: str) -> BucketRules:
+def bucket_rules(bucket: str, prefix: str, *, replicas: bool = True) -> BucketRules:
     """Read the bucket's versioning and, for a versioned bucket, its lifecycle rules
-    (NoSuchLifecycleConfiguration: none) and, once one covers `prefix`, its replication
-    rules (ReplicationConfigurationNotFoundError: none) and each destination's lifecycle,
-    with the document store's client. A bucket no rule covers keeps erased originals
-    whatever its replicas do, so its replication is not read. Never raises for a failed
-    read: it sets `error`, and `refused` when the store denied it, and the caller grades
-    it; a destination's failed read sets its `readable` False."""
+    (NoSuchLifecycleConfiguration: none) and, once one covers `prefix` and `replicas` is
+    set, its replication rules (ReplicationConfigurationNotFoundError: none) and each
+    destination's lifecycle, with the document store's client. A bucket no rule covers
+    keeps erased originals whatever its replicas do, so its replication is not read. Never
+    raises for a failed read: it sets `error`, and `refused` when the store denied it, and
+    the caller grades it; a destination's failed read sets its `readable` False."""
     client = _client()
     errors = _store_errors()
 
@@ -790,8 +797,8 @@ def bucket_rules(bucket: str, prefix: str) -> BucketRules:
         if _code(e) != "NoSuchLifecycleConfiguration":
             return failed(e, _LIFECYCLE)
         days = None
-    if days is None:
-        return BucketRules(True, None)
+    if days is None or not replicas:
+        return BucketRules(True, days)
     try:
         replication = client.get_bucket_replication(Bucket=bucket)
     except errors as e:
@@ -800,6 +807,36 @@ def bucket_rules(bucket: str, prefix: str) -> BucketRules:
         return failed(e, _REPLICATION, days=days)
     destinations = _destinations(replication.get("ReplicationConfiguration") or {}, prefix)
     return BucketRules(True, days, tuple(replica(d, m) for d, m in destinations.items()))
+
+
+async def bucket_rules_async(bucket: str, prefix: str) -> BucketRules:
+    """`bucket_rules` of the bucket itself, its replicas left unread, on a bucket thread
+    under one of the loop's listing slots, as the erasure census's other reads are."""
+    async with _listing_slot() as lease:
+        return await _thread(lambda: bucket_rules(bucket, prefix, replicas=False), lease)
+
+
+async def noncurrent_left(
+    bucket: str, prefixes: Sequence[str], owned: Callable[[str], bool]
+) -> int:
+    """The noncurrent versions (IsLatest false) of `owned` keys on the first version
+    listing page (1,000 entries) under each of `prefixes`: "at least" that many, as
+    the census counts current keys, never a listing of a whole namespace. A delete marker
+    holds no bytes and is not counted. A refused listing raises ObjectStoreError."""
+    left = 0
+    for prefix in prefixes:
+        try:
+            page = await _listing_or_delete(
+                "list_object_versions", Bucket=bucket, Prefix=prefix, MaxKeys=1000
+            )
+        except _store_errors() as e:
+            raise _failed("list versions", f"s3://{bucket}/{prefix}", e) from e
+        left += sum(
+            1
+            for v in page.get("Versions", [])
+            if not v.get("IsLatest") and owned(str(v.get("Key") or ""))
+        )
+    return left
 
 
 def _destinations(replication: Mapping[str, Any], prefix: str) -> dict[str, bool]:

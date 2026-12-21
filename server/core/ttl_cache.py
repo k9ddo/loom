@@ -503,6 +503,15 @@ def clear_all() -> None:
         cache.clear()
 
 
+def max_finite_ttl_s() -> float:
+    """The longest TTL of the caches built so far that expire (a callable TTL read now),
+    0.0 for none: an erasure receipt's bound on what a process cache still holds of the
+    erased rows. A cache that never expires holds no memory content, serves an entry only
+    once a store read confirms it, or holds a repository's facts, the dashboard's files or
+    what a caller's own query text derives (`UNTIMED_CACHES` in tests/unit/test_ttl_cache.py)."""
+    return max((t for cache in _CACHES if math.isfinite(t := cache.ttl_s)), default=0.0)
+
+
 def evictions() -> list[tuple[str, int]]:
     """(name, evicted) of every cache built so far, for `loom.cache.evictions`."""
     totals: dict[str, int] = {}
@@ -519,5 +528,6 @@ __all__ = [
     "TtlCache",
     "clear_all",
     "evictions",
+    "max_finite_ttl_s",
     "parse_entries",
 ]

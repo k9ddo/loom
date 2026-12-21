@@ -5532,6 +5532,17 @@ type ConversationUpdateOutput struct {
 	UpdatedAt   Optional[string]   `json:"updated_at,omitempty"`
 }
 
+// CopyReachedOut is a model used by Loom operations.
+type CopyReachedOut struct {
+	Store   string           `json:"store"`
+	Label   *string          `json:"label,omitempty"`
+	Residue *int64           `json:"residue"`
+	Rows    Optional[int64]  `json:"rows,omitempty"`
+	Step    *string          `json:"step,omitempty"`
+	GoneBy  Optional[string] `json:"gone_by,omitempty"`
+	Note    *string          `json:"note,omitempty"`
+}
+
 // CopyRule is a model used by Loom operations.
 type CopyRule struct {
 	RuleID        string                     `json:"rule_id"`
@@ -7444,6 +7455,7 @@ type ErasureRequestOutput struct {
 	Residue                      *map[string]int64               `json:"residue,omitempty"`
 	VerifiedAt                   Optional[string]                `json:"verified_at,omitempty"`
 	Census                       Optional[map[string]int64]      `json:"census,omitempty"`
+	CopiesReached                Optional[[]CopyReachedOut]      `json:"copies_reached,omitempty"`
 	HeldSkipped                  Optional[int64]                 `json:"held_skipped,omitempty"`
 	WaitingOnHolds               Optional[[]WaitingOnHold]       `json:"waiting_on_holds,omitempty"`
 	HoldsPartial                 Optional[bool]                  `json:"holds_partial,omitempty"`
@@ -7508,6 +7520,7 @@ type ErasureStatusOutput struct {
 	Residue                       *map[string]int64               `json:"residue,omitempty"`
 	VerifiedAt                    Optional[string]                `json:"verified_at,omitempty"`
 	Census                        Optional[map[string]int64]      `json:"census,omitempty"`
+	CopiesReached                 Optional[[]CopyReachedOut]      `json:"copies_reached,omitempty"`
 	StorageClearAt                Optional[string]                `json:"storage_clear_at,omitempty"`
 	Purge                         *bool                           `json:"purge,omitempty"`
 	SourcesWithoutReader          Optional[[]SourceWithoutReader] `json:"sources_without_reader,omitempty"`

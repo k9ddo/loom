@@ -62,6 +62,8 @@ CLOSED = {
     # The transcriber queue-age gauge's format and route: audio or video, up or down.
     "format",
     "route",
+    # The erasure saga gauges' scope type: one of the five erasure scopes.
+    "scope_type",
 }
 JOB = 'job="__JOB__"'
 # The job `make check-alerts` renders (release loom in namespace loom), and another

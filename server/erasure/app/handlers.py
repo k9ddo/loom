@@ -16,6 +16,8 @@ from collections.abc import Mapping
 from datetime import UTC, datetime
 from typing import Any, cast
 
+import pydantic
+
 from server.auth import authz, machines, pg_service_accounts, sharing
 from server.auth import context as auth_context
 from server.auth.directory import ClassificationUnavailable, repositories_read_once
@@ -39,6 +41,7 @@ from server.core.listed_names import quoted_name
 from server.core.naming import RESERVED_REFUSED, sent_name_refusal
 from server.core.principals import COLLECTION_PREFIX, personal_name
 from server.erasure.api.erasure import (
+    CopyReachedOut,
     ErasureExportInput,
     ErasureExportOutput,
     ErasureExportSection,
@@ -66,7 +69,7 @@ from server.erasure.app.saga_steps import folded_spellings
 from server.erasure.app.speaker_authz import saga_visible
 from server.erasure.domain.failure_reason import caller_audit_subject, shown_reason
 from server.erasure.domain.person_hash import person_hash
-from server.erasure.domain.receipts import codes_only
+from server.erasure.domain.receipts import COPIES_REACHED, codes_only
 from server.erasure.domain.scopes import (
     SESSION_ERASURE_MIGRATION,
     SPEAKER_ERASURE_MIGRATION,
@@ -882,6 +885,8 @@ async def _erasure_status(input: ErasureStatusInput) -> ErasureStatusOutput:
         purge=not may_have_tombstoned(row, completed=row["status"] == "completed"),
         reference=str(row.get("reference") or ""),
     )
+    if out.status != "in_progress":  # a running saga's detail may hold an earlier run's
+        out.copies_reached = _detail_copies(out.erasure_id, str(row.get("detail") or ""))
     if str(row["scope_type"]) == "speaker":
         _set_speaker_counts(out, _detail_counts(str(row.get("detail") or "")))
     if str(row["scope_type"]) == "user_id":
@@ -1006,6 +1011,23 @@ def _detail_counts(detail: str) -> dict[str, int]:
     except (ValueError, AttributeError):
         return {}
     return {str(k): int(v) for k, v in counts.items()} if isinstance(counts, dict) else {}
+
+
+def _detail_copies(erasure_id: str, detail: str) -> list[CopyReachedOut] | None:
+    """The stores a receipt's `detail` names as reached, each labelled; None when it
+    names none (a receipt written without them, a replayed one with no detail) and when
+    any entry does not read, never a partial list."""
+    try:
+        entries = json.loads(detail).get(COPIES_REACHED) if detail else None
+    except (ValueError, AttributeError):
+        return None
+    if entries is None:
+        return None
+    try:
+        return [CopyReachedOut.of(e) for e in entries]
+    except (TypeError, AttributeError, pydantic.ValidationError):
+        log.warning("erasure.status: unreadable copies_reached on %s", erasure_id)
+        return None
 
 
 def _set_speaker_counts(

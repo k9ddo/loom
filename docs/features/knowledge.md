@@ -7034,7 +7034,12 @@ compiler-tier upload parts ([backup and
 recovery](../operations/backup-and-recovery.md#compiler-tier-upload-parts)) keep their
 bytes. Without `s3:ListBucket`, S3 answers a read of a missing object with
 `403 AccessDenied` instead of `404 NoSuchKey`, so a gone original answers `503` rather than
-`410`, and the sweep's walk and every erasure of the bucket fail.
+`410`, and the sweep's walk and every erasure of the bucket fail. A namespace erasure also
+reads the bucket's versioning and, for a versioned bucket, its lifecycle and its object
+versions under the erased namespaces, so it needs `s3:GetBucketVersioning`,
+`s3:GetLifecycleConfiguration` and `s3:ListBucketVersions`; without them it fails, and the
+recovery pass retries it ([the
+receipt](memory/retention-and-erasure.md#the-receipt)).
 
 The `document_blob_gc` sweep, with a bucket:
 

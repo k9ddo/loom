@@ -692,6 +692,57 @@ describe("ErasuresPanel", () => {
     expect(api.getErasureStatus).toHaveBeenCalledWith("e1", expect.anything());
   });
 
+  // Fails when the stores an erasure reached show their census keys rather than their
+  // labels, or when the noncurrent-version reason is cut.
+  it("names what an erasure left and every store it reached by label", async () => {
+    const reason =
+      "Erased originals stay as earlier versions in the document bucket, which has no noncurrent-version expiry.";
+    vi.mocked(api.listErasures).mockResolvedValueOnce({ rows: [ROW] });
+    vi.mocked(api.getErasureStatus).mockResolvedValueOnce({
+      found: true,
+      erasure_id: "e1",
+      scope_type: "namespace",
+      scope_value: "ns1",
+      requester: "alice",
+      status: "failed",
+      current_step: 3,
+      requested_at: "2000-01-01 00:00:00",
+      completed_at: "2000-01-01 00:00:09",
+      failure_reason: reason,
+      residue_count: 1,
+      residue: { "objects.noncurrent_versions": 1 },
+      verified_at: "2000-01-01 00:00:09",
+      copies_reached: [
+        { store: "loom.knowledge_chunks", label: "Knowledge chunks", residue: 0, step: "documents.tombstone" },
+        {
+          store: "objects.noncurrent_versions",
+          label: "Earlier versions of document files",
+          residue: 1,
+          note: "no_noncurrent_expiry",
+        },
+        {
+          store: "process_caches",
+          label: "Server caches",
+          residue: 0,
+          gone_by: "2000-01-01T00:05:09.000Z",
+          note: "ttl",
+        },
+      ],
+    });
+    render(<ErasuresPanel />);
+    fireEvent.click(await screen.findByRole("button", { name: /Details of the erasure of namespace ns1/ }));
+    const dialog = await screen.findByRole("dialog", { name: "Erasure details" });
+    expect(await within(dialog).findByText(reason)).toBeInTheDocument();
+    expect(within(dialog).getByText("Earlier versions of document files: 1")).toBeInTheDocument();
+    expect(
+      within(dialog).getByText("Earlier versions of document files: 1 · no noncurrent expiry"),
+    ).toBeInTheDocument();
+    expect(within(dialog).getByText(/^Server caches: 0 · gone by .* · expire by time$/)).toBeInTheDocument();
+    expect(within(dialog).getByText("1 more store with nothing left")).toBeInTheDocument();
+    expect(within(dialog).getByText("Knowledge chunks: 0", { exact: true })).toBeInTheDocument();
+    expect(within(dialog).queryByText(/objects\.noncurrent_versions|loom\.knowledge_chunks/)).toBeNull();
+  });
+
   // Fails when a scope shows its raw ledger value (`namespace_list={"namespaces": …}`,
   // `user_id=dana`), when a long list fills the row, or when the list's external flag is
   // not said in words; the details dialog names every namespace.

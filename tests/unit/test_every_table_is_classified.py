@@ -6,9 +6,10 @@ here, so a new table is classified the day it lands. CH-free."""
 from __future__ import annotations
 
 import re
+from collections.abc import Iterable, Mapping
 
 from server.erasure.store import census as erasure_census
-from tests.unit.schema_ddl import SCHEMA, tables
+from tests.unit.schema_ddl import SCHEMA, columns, tables
 
 _TELEMETRY_TABLE = re.compile(r"^CREATE TABLE IF NOT EXISTS (loom_telemetry\.\w+)", re.M)
 
@@ -104,3 +105,60 @@ def test_the_review_moved_the_named_tables_into_the_census() -> None:
     # embedding_cache is deleted at both scopes but not counted: traffic refills it
     assert "loom.embedding_cache" not in ns and "loom.embedding_cache" not in user
     assert erasure_census.STEP_ONLY_TABLES["idempotency.delete"] == ("loom.embedding_cache",)
+
+
+# A column that holds a person's identifier: an address, a member list, an upstream author
+# or login.
+_PERSON_ID = re.compile(
+    r"(^|_)(email|emails|members|member_ids|author|author_id|author_login|login|platform_user_id)$"
+)
+
+
+def _person_id_failures(
+    columns_of: Mapping[str, Iterable[str]],
+    classified: Mapping[str, str],
+    speaker_steps: Mapping[str, str],
+) -> list[str]:
+    """Each table with a person-identifier column that `classified` (PERSON_ID_TABLES)
+    leaves out, and each entry whose step is not its census row's `speaker_step`."""
+    out = []
+    for table, cols in sorted(columns_of.items()):
+        held = sorted(c for c in cols if _PERSON_ID.search(c))
+        if held and table not in classified:
+            out.append(
+                f"{table} holds {held}: add it to PERSON_ID_TABLES with the speaker step of "
+                f"its census row, or 'none: <why no person erasure step erases it>'"
+            )
+    for table, why in sorted(classified.items()):
+        step = speaker_steps.get(table, "")
+        if why.startswith("none: ") and not step:
+            continue
+        if why != step:
+            out.append(f"{table}: PERSON_ID_TABLES names {why!r}, its census row {step!r}")
+    return out
+
+
+def _speaker_steps() -> dict[str, str]:
+    return {s.table: s.speaker_step for s in erasure_census._CENSUS if s.speaker_step}
+
+
+def test_every_table_with_a_person_identifier_is_classified() -> None:
+    schema = {f"loom.{t}": columns(t) for t in tables()}
+    assert not set(erasure_census.PERSON_ID_TABLES) - set(schema)
+    assert _person_id_failures(schema, erasure_census.PERSON_ID_TABLES, _speaker_steps()) == []
+    # A person erasure reaches the code tables an upstream author's login names.
+    for table in erasure_census.CODE_AUTHOR_TABLES:
+        assert erasure_census.PERSON_ID_TABLES[table] == erasure_census.CODE_ROWS_STEP
+
+
+def test_a_new_table_with_a_person_identifier_fails_until_classified() -> None:
+    fixture = {"loom.acme_contacts": ["id", "contact_email"], "loom.acme_counts": ["n"]}
+    [failure] = _person_id_failures(fixture, {}, {})
+    assert "loom.acme_contacts" in failure and "['contact_email']" in failure
+    assert "speaker step of its census row" in failure and "'none: " in failure
+    assert _person_id_failures(fixture, {"loom.acme_contacts": "none: an example"}, {}) == []
+    # The step it names is its census row's, and a step-owned table is no "none:".
+    steps = {"loom.acme_contacts": "speaker.rewrite"}
+    assert _person_id_failures(fixture, {"loom.acme_contacts": "speaker.rewrite"}, steps) == []
+    assert _person_id_failures(fixture, {"loom.acme_contacts": "speaker.receipts"}, steps)
+    assert _person_id_failures(fixture, {"loom.acme_contacts": "none: an example"}, steps)

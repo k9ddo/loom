@@ -333,3 +333,56 @@ def test_the_scan_reads_a_table_named_through_a_module_constant() -> None:
     assert _lightweight_delete_tables(module) == {"entity_edge_rows", "skills"}
     # A table the module does not name is read as no table.
     assert _lightweight_delete_tables('f"DELETE FROM {table} WHERE {where}"') == {""}
+
+
+# The modules that erase, remove, retain or redact what a writer stored: a change there
+# deletes a row or writes a new version, never rewrites a row in place.
+GOVERNANCE_PATHS = (
+    "server/erasure/",
+    "server/knowledge/app/source_governance.py",
+    "server/knowledge/app/document_removals.py",
+    "server/knowledge/store/document_removals.py",
+    "server/storage/retention_overrides.py",
+    "server/memory/store/redaction.py",
+)
+
+
+def test_governance_adds_no_in_place_path() -> None:
+    """Fails on a lightweight UPDATE or an ALTER mutation added on a governance path: the
+    retention restamp's stamp rewrite, the redaction's scrubs and the index partitions an
+    erasure drops are the only ones."""
+    paths = sorted(
+        path
+        for path in Path("server").rglob("*.py")
+        if path.as_posix().startswith(GOVERNANCE_PATHS)
+    )
+    assert {p.as_posix() for p in paths} >= set(GOVERNANCE_PATHS[1:])
+    updates: Counter[tuple[str, str]] = Counter()
+    mutations: Counter[tuple[str, str, str]] = Counter()
+    for path in paths:
+        text = path.read_text()
+        updates += lightweight_updates(path, text)
+        for match in _MUTATION_RE.finditer(text):
+            mutations[(path.as_posix(), match["table"], match["operation"])] += 1
+    assert updates == Counter(
+        {("server/erasure/store/retention_restamp.py", "lightweight_update"): 1}
+    )
+    assert mutations == Counter(
+        {
+            **dict.fromkeys(
+                (
+                    ("server/memory/store/redaction.py", table, "UPDATE")
+                    for table in (
+                        "memory",
+                        "memory_versions",
+                        "memory_code_links",
+                        "shared",
+                        "shared_versions",
+                    )
+                ),
+                1,
+            ),
+            ("server/erasure/store/steps_index_vectors.py", "chunk_vectors", "DROP PARTITION"): 1,
+            ("server/erasure/store/steps_index_vectors.py", "memory_vectors", "DROP PARTITION"): 1,
+        }
+    )

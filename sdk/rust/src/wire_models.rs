@@ -36344,6 +36344,24 @@ pub struct ErasureStepResult {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
+pub struct CopyReachedOut {
+    pub store: String,
+    #[serde(default = "default_copy_reached_out_label")]
+    pub label: String,
+    #[serde(deserialize_with = "required_nullable")]
+    pub residue: Option<Integer>,
+    #[serde(default = "default_copy_reached_out_rows")]
+    pub rows: Option<Integer>,
+    #[serde(default = "default_copy_reached_out_step")]
+    pub step: String,
+    #[serde(default = "default_copy_reached_out_gone_by")]
+    pub gone_by: Option<String>,
+    #[serde(default = "default_copy_reached_out_note")]
+    pub note: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct MemoriesWrittenLeft {
     pub namespace: String,
     pub memories: Integer,
@@ -36366,6 +36384,8 @@ pub struct ErasureRequestOutput {
     pub verified_at: Option<String>,
     #[serde(default = "default_erasure_request_output_census")]
     pub census: Option<std::collections::HashMap<String, Integer>>,
+    #[serde(default = "default_erasure_request_output_copies_reached")]
+    pub copies_reached: Option<Vec<CopyReachedOut>>,
     #[serde(default = "default_erasure_request_output_held_skipped")]
     pub held_skipped: Option<Integer>,
     #[serde(default = "default_erasure_request_output_waiting_on_holds")]
@@ -37009,6 +37029,8 @@ pub struct ErasureStatusOutput {
     pub verified_at: Option<String>,
     #[serde(default = "default_erasure_status_output_census")]
     pub census: Option<std::collections::HashMap<String, Integer>>,
+    #[serde(default = "default_erasure_status_output_copies_reached")]
+    pub copies_reached: Option<Vec<CopyReachedOut>>,
     #[serde(default = "default_erasure_status_output_storage_clear_at")]
     pub storage_clear_at: Option<String>,
     #[serde(default = "default_erasure_status_output_purge")]
@@ -120206,6 +120228,24 @@ fn default_erasure_request_output_verified_at() -> Option<String> {
 fn default_erasure_request_output_census() -> Option<std::collections::HashMap<String, Integer>> {
     serde_json::from_str("null").expect("schema default")
 }
+fn default_copy_reached_out_label() -> String {
+    serde_json::from_str("\"\"").expect("schema default")
+}
+fn default_copy_reached_out_rows() -> Option<Integer> {
+    serde_json::from_str("null").expect("schema default")
+}
+fn default_copy_reached_out_step() -> String {
+    serde_json::from_str("\"\"").expect("schema default")
+}
+fn default_copy_reached_out_gone_by() -> Option<String> {
+    serde_json::from_str("null").expect("schema default")
+}
+fn default_copy_reached_out_note() -> String {
+    serde_json::from_str("\"\"").expect("schema default")
+}
+fn default_erasure_request_output_copies_reached() -> Option<Vec<CopyReachedOut>> {
+    serde_json::from_str("null").expect("schema default")
+}
 fn default_erasure_request_output_held_skipped() -> Option<Integer> {
     serde_json::from_str("null").expect("schema default")
 }
@@ -120351,6 +120391,9 @@ fn default_erasure_status_output_verified_at() -> Option<String> {
     serde_json::from_str("null").expect("schema default")
 }
 fn default_erasure_status_output_census() -> Option<std::collections::HashMap<String, Integer>> {
+    serde_json::from_str("null").expect("schema default")
+}
+fn default_erasure_status_output_copies_reached() -> Option<Vec<CopyReachedOut>> {
     serde_json::from_str("null").expect("schema default")
 }
 fn default_erasure_status_output_storage_clear_at() -> Option<String> {

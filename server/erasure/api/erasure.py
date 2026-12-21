@@ -14,6 +14,7 @@ and chats of some namespaces, from a speaker preview).
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from datetime import datetime
 from typing import Any, Literal
 
@@ -27,6 +28,7 @@ from pydantic import (
 
 from server.core.hashing import valid_unicode
 from server.core.naming import RESERVED_REFUSED, is_reserved_name
+from server.erasure.domain.receipts import store_label
 from server.erasure.domain.scopes import (
     parse_namespace_list,
     parse_session_scope,
@@ -209,6 +211,35 @@ class MemoriesWrittenLeft(BaseModel):
     memories: int
 
 
+class CopyReachedOut(BaseModel):
+    # The store's census key (`loom.<table>`, `pg:<table>`, `objects.document_originals`,
+    # ...), or `objects.noncurrent_versions`, `process_caches` or `mirrors`.
+    store: str
+    # The store in words, as the dashboard and the CLI show it.
+    label: str = ""
+    # Rows or objects left in the store; `None` when they are not counted (`note` says why).
+    residue: int | None
+    # Rows the owning step removed in this run, when it owns this store alone; for
+    # `mirrors`, how many mirrors the erasure reached.
+    rows: int | None = None
+    # The saga step that owns the store; `""` when none does.
+    step: str = ""
+    # When a copy that expires by itself is gone at the latest (UTC): the noncurrent
+    # versions under a lifecycle rule, the process caches.
+    gone_by: datetime | None = None
+    # Why the store is counted as it is: `noncurrent_days:<n>` (a lifecycle rule of n days
+    # expires the noncurrent versions), `no_noncurrent_expiry`, `not_versioned`,
+    # `lifecycle_unreadable`, `keys_not_listed` (not counted: a user or session scope's
+    # deleted keys cannot be listed again, nor a run's that stopped before its census),
+    # `ttl` or `codes_only` (mirrors); `""` for a count.
+    note: str = ""
+
+    @classmethod
+    def of(cls, entry: Mapping[str, Any]) -> CopyReachedOut:
+        """A stored record with its label."""
+        return cls.model_validate({**entry, "label": store_label(str(entry.get("store", "")))})
+
+
 class ErasureRequestOutput(BaseModel):
     # Id of the saga; pass it to `erasure.status`.
     erasure_id: str
@@ -236,6 +267,10 @@ class ErasureRequestOutput(BaseModel):
     verified_at: datetime | None = None
     # Complete census counts including zeros, or `None` when unavailable or withheld.
     census: dict[str, int] | None = None
+    # Every store the saga reached, with what it left: one entry per census key, then the
+    # document bucket's noncurrent versions, the process caches and the mirrors; `None`
+    # without a complete census, `[]` for a withheld mirror receipt.
+    copies_reached: list[CopyReachedOut] | None = None
     # Documents the erasure skipped because a legal hold covered them, as `erasure.status`
     # answers them; namespace admins of their namespaces and org admins, less the
     # restricted namespaces and collections an org admin may not read.
@@ -328,6 +363,11 @@ class ErasureStatusOutput(BaseModel):
     verified_at: datetime | None = None
     # Complete census counts including zeros, or `None` when unavailable or withheld.
     census: dict[str, int] | None = None
+    # Every store the saga reached, with what it left: one entry per census key, then the
+    # document bucket's noncurrent versions, the process caches and the mirrors. `None`
+    # while the saga runs, without a complete census, and for a receipt written without
+    # it or rebuilt from the Postgres ledger; `[]` for a withheld mirror receipt.
+    copies_reached: list[CopyReachedOut] | None = None
     # When the rows the saga deleted had left every active ClickHouse part (UTC): the first
     # time the compaction pass found every table the saga deletes rewritten since the saga
     # completed. Backups taken before it may still hold them. `None` until then, when

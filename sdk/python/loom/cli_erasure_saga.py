@@ -292,13 +292,50 @@ def status_lines(s: Mapping[str, Any]) -> list[str]:
         lines.append(f"Failure: {_line(s.get('failure_reason'))}")
     if s.get("scope_type") == "speaker":
         lines += _speaker_lines(s)
-    if residue := s.get("residue") or {}:
-        found = ", ".join(f"{_line(t)} {int(c):,}" for t, c in sorted(residue.items()))
-        lines.append(f"Residue found: {found}")
+    copies = s.get("copies_reached")
+    if copies:
+        left = [(_store(c), int(c["residue"])) for c in copies if (c.get("residue") or 0) > 0]
+    else:
+        left = sorted((str(t), int(c)) for t, c in (s.get("residue") or {}).items())
+    if left:
+        lines.append("Residue found: " + ", ".join(f"{_line(t)} {c:,}" for t, c in left))
     if waits := _waits(s):
         lines.append(waits)
     lines += _written_left_lines(s)
+    if copies:
+        lines.append("Stores reached:")
+        lines += [f"  {_reach_line(c)}" for c in copies]
     return lines
+
+
+# A store's note in words: why it is counted as it is.
+_REACH_NOTES: Final = {
+    "no_noncurrent_expiry": "no noncurrent expiry",
+    "not_versioned": "not versioned: a delete is final",
+    "lifecycle_unreadable": "bucket rules unreadable",
+    "keys_not_listed": "keys not listed",
+    "ttl": "expire by time",
+    "codes_only": "mirrors: codes only",
+}
+
+
+def _store(copy: Mapping[str, Any]) -> str:
+    return str(copy.get("label") or copy.get("store") or "")
+
+
+def _reach_line(copy: Mapping[str, Any]) -> str:
+    """One store an erasure reached: its label, what it left, when a copy that expires
+    by itself is gone, and why it is counted as it is."""
+    residue = copy.get("residue")
+    parts = [f"{_line(_store(copy))} {'not counted' if residue is None else f'{int(residue):,}'}"]
+    if copy.get("gone_by"):
+        parts.append(f"gone by {_when(copy['gone_by'])}")
+    note = str(copy.get("note") or "")
+    if note.startswith("noncurrent_days:"):
+        parts.append(f"expire after {_plural(int(note.partition(':')[2]), 'day', 'days')}")
+    elif words := _REACH_NOTES.get(note):
+        parts.append(words)
+    return _DOT.join(parts)
 
 
 def list_lines(rows: Sequence[Mapping[str, Any]]) -> list[str]:

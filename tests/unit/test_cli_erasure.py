@@ -17,6 +17,7 @@ import pytest
 from loom import cli, cli_erasure
 
 from server.cli.login import SDK_COMMANDS
+from server.erasure.domain.failure_reason import NONCURRENT_UNEXPIRED_REASON
 from tests.unit.test_cli_curator import _wired
 
 HASH = "5cf46cd89515601e0d2a3cc601e9b853074d1908a938141a9ba650a02614079a"
@@ -1172,6 +1173,57 @@ def test_status_says_nothing_is_left_only_once_it_knows(
     cli.main(["erasure", "status", "3f1c2b7e"])
     lines = capsys.readouterr().out.splitlines()
     assert [line for line in lines if line.startswith("Left behind")] == ([last] if last else [])
+
+
+REACHED_STATUS = {
+    "found": True,
+    "erasure_id": "7c2d",
+    "scope_type": "namespace",
+    "scope_value": "docs",
+    "requester": "human:annadmin",
+    "status": "failed",
+    "requested_at": "2026-12-03T10:12:00",
+    "completed_at": "2026-12-03T10:12:05",
+    "failure_reason": NONCURRENT_UNEXPIRED_REASON,
+    "residue": {"objects.noncurrent_versions": 1},
+    "copies_reached": [
+        {"store": "loom.chunks", "label": "Chunks", "residue": 0, "step": "documents.tombstone"},
+        {
+            "store": "objects.noncurrent_versions",
+            "label": "Earlier versions of document files",
+            "residue": 1,
+            "note": "no_noncurrent_expiry",
+        },
+        {
+            "store": "process_caches",
+            "label": "Server caches",
+            "residue": 0,
+            "gone_by": "2026-12-03T10:17:05.000Z",
+            "note": "ttl",
+        },
+    ],
+}
+
+
+def test_status_names_each_store_reached_by_its_label(
+    wired: Any, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Fails when the residue or the stores reached show census keys rather than labels,
+    or when the noncurrent-version reason is cut; `--json` keeps the keys."""
+    wired((200, REACHED_STATUS), (200, REACHED_STATUS))
+    assert cli.main(["erasure", "status", "7c2d"]) == 0
+    lines = capsys.readouterr().out.splitlines()
+    assert f"Failure: {NONCURRENT_UNEXPIRED_REASON}" in lines
+    assert lines[-5:] == [
+        "Residue found: Earlier versions of document files 1",
+        "Stores reached:",
+        "  Chunks 0",
+        "  Earlier versions of document files 1 · no noncurrent expiry",
+        "  Server caches 0 · gone by 2026-12-03 10:17 UTC · expire by time",
+    ]
+    assert not [line for line in lines if "objects." in line or "loom." in line]
+    assert cli.main(["erasure", "status", "7c2d", "--json"]) == 0
+    assert '"objects.noncurrent_versions"' in capsys.readouterr().out
 
 
 def test_list_by_email_refuses_an_answer_that_did_not_filter_by_it(

@@ -18,9 +18,18 @@ def test_the_speaker_erasure_gate_names_its_migration() -> None:
     assert int(migration.name.split("_", 1)[0]) == SPEAKER_ERASURE_MIGRATION
 
 
-def test_eight_tables_belong_to_a_speaker_step() -> None:
+def test_twelve_tables_belong_to_a_speaker_step() -> None:
     owned = {s.table: s.speaker_step for s in census._CENSUS if s.speaker_step}
     assert owned == {
+        **dict.fromkeys(
+            (
+                "loom.code_gh_items",
+                "loom.code_pr_decision_reads",
+                "loom.code_pr_history",
+                "loom.code_pr_reviews",
+            ),
+            "speaker.code_rows",
+        ),
         "loom.memory": "speaker.decisions",
         "loom.memory_versions": "speaker.decisions",
         "loom.decision_reviews": "speaker.decisions",

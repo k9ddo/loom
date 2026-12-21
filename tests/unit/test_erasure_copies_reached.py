@@ -1,0 +1,191 @@
+"""An erasure receipt's record of every store its saga reached: one entry per census key
+in key order, the document bucket's noncurrent versions with their bound, the process
+caches and the mirrors; labels a compliance admin reads; and a `detail` merge that keeps
+a speaker saga's counts."""
+
+from __future__ import annotations
+
+import json
+from datetime import UTC, datetime, timedelta
+
+import pytest
+
+from server.erasure.domain import receipts
+from server.erasure.domain.receipts import (
+    MIRRORS,
+    NONCURRENT_RESIDUE,
+    PROCESS_CACHES,
+    BucketReach,
+    CopyReached,
+)
+from server.erasure.store import census
+
+AT = datetime(2026, 3, 4, 10, 0, 0)
+OWNERS = {
+    "documents.tombstone": ("loom.documents", "loom.chunks"),
+    "memory.retire": ("loom.memory",),
+}
+COVERED = BucketReach(versioned=True, days=1, readable=True, left=0)
+
+
+def _reach(
+    census_: dict[str, int],
+    *,
+    bucket: BucketReach | None = None,
+    ttl: float = 60.0,
+    mirrors: int = 0,
+    steps: list[tuple[str, int]] | None = None,
+) -> tuple[CopyReached, ...]:
+    return receipts.copies_reached(
+        census_,
+        steps or [("documents.tombstone", 7), ("memory.retire", 3)],
+        OWNERS,
+        completed_at=AT,
+        bucket=bucket,
+        cache_ttl_s=ttl,
+        mirrors=mirrors,
+    )
+
+
+def test_every_census_key_appears_once_in_key_order_then_the_caches() -> None:
+    got = _reach({"loom.memory": 0, "loom.chunks": 0, "loom.documents": 0})
+    assert [r.store for r in got] == [
+        "loom.chunks",
+        "loom.documents",
+        "loom.memory",
+        PROCESS_CACHES,
+    ]
+    assert all(r.residue == 0 for r in got)
+
+
+def test_a_sole_owner_gives_its_rows_and_a_shared_owner_none() -> None:
+    by_store = {r.store: r for r in _reach({"loom.memory": 0, "loom.chunks": 2, "pg:x": 0})}
+    assert (by_store["loom.memory"].rows, by_store["loom.memory"].step) == (3, "memory.retire")
+    assert (by_store["loom.chunks"].rows, by_store["loom.chunks"].residue) == (None, 2)
+    assert by_store["loom.chunks"].step == "documents.tombstone"
+    assert (by_store["pg:x"].rows, by_store["pg:x"].step) == (None, "")
+
+
+def test_the_noncurrent_versions_take_their_bound_from_the_bucket_days() -> None:
+    [rec] = [
+        r for r in _reach({NONCURRENT_RESIDUE: 0}, bucket=COVERED) if r.store == NONCURRENT_RESIDUE
+    ]
+    assert rec == CopyReached(
+        NONCURRENT_RESIDUE,
+        0,
+        gone_by=receipts.noncurrent_bound(AT, 1),
+        note="noncurrent_days:1",
+    )
+    # A namespace scope with no rule counted what is left: residue.
+    [left] = _reach({NONCURRENT_RESIDUE: 4}, bucket=BucketReach(True, None, True, 4))[:1]
+    assert (left.residue, left.note, left.gone_by) == (4, "no_noncurrent_expiry", None)
+
+
+@pytest.mark.parametrize(
+    ("bucket", "note", "residue", "bounded"),
+    [
+        (BucketReach(True, None, True, None), "keys_not_listed", None, False),
+        (COVERED, "noncurrent_days:1", None, True),
+        (BucketReach(False, None, True, None), "not_versioned", 0, False),
+        (BucketReach(False, None, False, None), "lifecycle_unreadable", None, False),
+    ],
+)
+def test_a_scope_without_the_census_key_records_the_bucket_rules_read_at_completion(
+    bucket: BucketReach, note: str, residue: int | None, bounded: bool
+) -> None:
+    got = _reach({"loom.memory": 0}, bucket=bucket)
+    [rec] = [r for r in got if r.store == NONCURRENT_RESIDUE]
+    assert (rec.note, rec.residue, rec.gone_by is not None) == (note, residue, bounded)
+    # The noncurrent record sits after the census keys and before the caches.
+    assert [r.store for r in got] == ["loom.memory", NONCURRENT_RESIDUE, PROCESS_CACHES]
+
+
+def test_no_bucket_gives_no_noncurrent_record_and_a_plain_census_key() -> None:
+    assert NONCURRENT_RESIDUE not in [r.store for r in _reach({"loom.memory": 0})]
+    [rec] = _reach({NONCURRENT_RESIDUE: 0})[:1]
+    assert rec == CopyReached(NONCURRENT_RESIDUE, 0, None, "")
+
+
+def test_the_caches_take_the_ttl_and_mirrors_appear_only_when_reached() -> None:
+    got = _reach({}, ttl=300.0)
+    assert got == (CopyReached(PROCESS_CACHES, 0, gone_by=AT + timedelta(seconds=300), note="ttl"),)
+    last = _reach({}, mirrors=2)[-1]
+    assert last == CopyReached(MIRRORS, 0, rows=2, note="codes_only")
+
+
+@pytest.mark.parametrize(
+    ("completed", "days", "lo_h", "hi_h"),
+    [
+        (datetime(2026, 3, 4, 0, 0, 1), 1, 71, 72),
+        (datetime(2026, 3, 4, 23, 59, 59), 1, 48, 49),
+        (datetime(2026, 3, 4, 0, 0, 1), 2, 95, 96),
+        (datetime(2026, 3, 4, 0, 0, 0), 1, 48, 48),
+    ],
+)
+def test_the_noncurrent_bound_counts_to_midnight_and_a_day_for_the_store(
+    completed: datetime, days: int, lo_h: int, hi_h: int
+) -> None:
+    bound = receipts.noncurrent_bound(completed, days)
+    assert (bound.hour, bound.minute, bound.second) == (0, 0, 0)
+    hours = (bound - completed).total_seconds() / 3600
+    assert lo_h <= hours <= hi_h
+    assert hours >= 24 * (days + 1) - 1
+
+
+def test_with_reach_keeps_the_speaker_counts_and_accepts_no_detail() -> None:
+    reach = _reach({"loom.memory": 0}, bucket=COVERED)
+    speaker = json.dumps({"counts": {"turns_removed": 3}, "suppressed_at": "x"})
+    merged = json.loads(receipts.with_reach(speaker, reach))
+    assert merged["counts"] == {"turns_removed": 3} and merged["suppressed_at"] == "x"
+    entries = merged[receipts.COPIES_REACHED]
+    assert [e["store"] for e in entries] == [r.store for r in reach]
+    assert entries[1]["gone_by"] == receipts.noncurrent_bound(AT, 1).isoformat() + ".000Z"
+    assert json.loads(receipts.with_reach("", reach))[receipts.COPIES_REACHED] == entries
+    # A run with no complete census takes away an earlier run's record, and keeps the rest.
+    assert json.loads(receipts.with_reach(json.dumps(merged), None)) == json.loads(speaker)
+    assert receipts.with_reach("", None) == ""
+
+
+def test_a_stored_gone_by_reads_back_as_utc() -> None:
+    from server.erasure.api.erasure import CopyReachedOut
+
+    [entry] = [receipts.reach_entry(r) for r in _reach({}, ttl=30.0)]
+    out = CopyReachedOut.of(entry)
+    assert out.gone_by == (AT + timedelta(seconds=30)).replace(tzinfo=UTC)
+    assert out.label == "Server caches"
+
+
+def test_codes_only_empties_the_stores_reached() -> None:
+    hidden = receipts.codes_only({"copies_reached": [{"store": MIRRORS}], "reach_extra": [1]})
+    assert hidden == {"copies_reached": [], "reach_extra": []}
+
+
+def _keys() -> set[str]:
+    keys = {s.table for s in census._CENSUS}
+    keys |= {t for tables in census.STEP_ONLY_TABLES.values() for t in tables}
+    return keys | {
+        census.OBJECT_RESIDUE,
+        census.PART_RESIDUE,
+        NONCURRENT_RESIDUE,
+        PROCESS_CACHES,
+        MIRRORS,
+        "provider_rebuild_copies",
+        "pg:loom.memory_current",
+        "versions:loom.chunks",
+        "events:loom.agent_events",
+    }
+
+
+def test_every_store_reads_as_words() -> None:
+    def raw(label: str) -> bool:
+        return not label[:1].isupper() or any(part in label for part in ("loom.", "pg:", "_"))
+
+    assert [key for key in sorted(_keys()) if raw(receipts.store_label(key))] == []
+
+
+def test_a_table_label_is_its_name_in_words() -> None:
+    assert receipts.store_label("loom.knowledge_chunks") == "Knowledge chunks"
+    assert receipts.store_label("loom.read_receipts") == "Read receipts"
+    assert receipts.store_label("loom.read_receipts_private") == "Private read receipts"
+    assert receipts.store_label("pg:loom.memory_current") == "Memory current (live memory store)"
+    assert receipts.store_label(NONCURRENT_RESIDUE) == "Earlier versions of document files"
